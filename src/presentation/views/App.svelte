@@ -12,20 +12,12 @@
   $: paperBalance = orchestrator.getPaperBalance();
 
   onMount(() => {
-    // Ao iniciar o app, tenta recuperar o estado salvo no LocalStorage
     isWarmedUp = gameStore.loadFromStorage();
   });
 
   function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload }>) {
-    // Se a análise retornar nula para tudo, significa que o Orquestrador forçou um reset (Giro Máximo)
-    if (event.detail.analysis.momentum === null && event.detail.analysis.streak === null && event.detail.analysis.tie === null) {
-      isWarmedUp = false;
-      lastAnalysis = null;
-      alert("Janela máxima de rodadas atingida. A mesa precisa ser recalibrada para evitar distorção térmica.");
-    } else {
-      lastAnalysis = event.detail.analysis;
-      paperBalance = orchestrator.getPaperBalance();
-    }
+    lastAnalysis = event.detail.analysis;
+    paperBalance = orchestrator.getPaperBalance();
   }
 
   function handleWarmupComplete() { isWarmedUp = true; }

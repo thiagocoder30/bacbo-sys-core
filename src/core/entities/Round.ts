@@ -1,5 +1,4 @@
 import { RoundSum } from '../value-objects/RoundSum';
-import { InvalidEntityIdError } from '../errors/DomainError';
 
 export type WinnerState = 'PLAYER' | 'BANKER' | 'TIE';
 
@@ -10,49 +9,29 @@ export class Round {
   private readonly winner: WinnerState;
   private readonly timestamp: number;
 
-  private constructor(
-    id: string, 
-    playerSum: RoundSum, 
-    bankerSum: RoundSum, 
-    timestamp: number
-  ) {
-    if (!id || id.trim() === '') {
-      throw new InvalidEntityIdError();
-    }
-
+  private constructor(id: string, playerSum: RoundSum, bankerSum: RoundSum, timestamp?: number) {
+    if (!id || id.trim() === '') throw new Error("ID da rodada não pode ser vazio.");
     this.id = id;
     this.playerSum = playerSum;
     this.bankerSum = bankerSum;
-    this.timestamp = timestamp;
-    this.winner = this.calculateWinner();
+    this.timestamp = timestamp || Date.now();
+
+    const pVal = playerSum.getValue();
+    const bVal = bankerSum.getValue();
+    
+    // Auto-resovle o vencedor baseado puramente na soma ágil (2 a 12)
+    if (pVal > bVal) this.winner = 'PLAYER';
+    else if (bVal > pVal) this.winner = 'BANKER';
+    else this.winner = 'TIE';
   }
 
-  public static create(
-    id: string, 
-    playerSum: RoundSum, 
-    bankerSum: RoundSum, 
-    timestamp: number = Date.now()
-  ): Round {
+  public static create(id: string, playerSum: RoundSum, bankerSum: RoundSum, timestamp?: number): Round {
     return new Round(id, playerSum, bankerSum, timestamp);
   }
 
-  private calculateWinner(): WinnerState {
-    const pVal = this.playerSum.getValue();
-    const bVal = this.bankerSum.getValue();
-    
-    if (pVal > bVal) return 'PLAYER';
-    if (bVal > pVal) return 'BANKER';
-    return 'TIE';
-  }
-
   public getId(): string { return this.id; }
-  public getWinner(): WinnerState { return this.winner; }
   public getPlayerSum(): RoundSum { return this.playerSum; }
   public getBankerSum(): RoundSum { return this.bankerSum; }
+  public getWinner(): WinnerState { return this.winner; }
   public getTimestamp(): number { return this.timestamp; }
-
-  // Retorna a diferença de pontos para a engine de Momentum
-  public getForceMargin(): number {
-    return this.playerSum.getDifference(this.bankerSum);
-  }
 }

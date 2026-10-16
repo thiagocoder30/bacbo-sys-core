@@ -1,9 +1,9 @@
 import { writable } from 'svelte/store';
 import { RingBuffer } from '../../infrastructure/memory/RingBuffer';
 import { Round } from '../../core/entities/Round';
-import { RoundSum } from '../../core/value-objects/RoundSum'; // Adicionado para reviver os objetos
+import { RoundSum } from '../../core/value-objects/RoundSum'; 
 
-const MAX_ROUNDS_IN_MEMORY = 200;
+const MAX_ROUNDS_IN_MEMORY = 1000;
 const STORAGE_KEY = '@BacBoCore:state';
 
 export interface GameState {
@@ -14,7 +14,6 @@ export interface GameState {
 
 const buffer = new RingBuffer<Round>(MAX_ROUNDS_IN_MEMORY);
 
-// Função auxiliar para serializar os objetos complexos para o LocalStorage
 function saveStateToStorage(isWarmedUp: boolean) {
   try {
     const serialized = buffer.toArray().map(r => ({
@@ -24,8 +23,10 @@ function saveStateToStorage(isWarmedUp: boolean) {
       timestamp: r.getTimestamp()
     }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ rounds: serialized, isWarmedUp }));
-  } catch (e) {
-    console.warn("Falha ao salvar no LocalStorage", e);
+  } catch (e: any) {
+    // Agora o sistema não morre em silêncio. Se a persistência quebrar, ele te avisa na tela.
+    console.error("CRASH NA PERSISTÊNCIA:", e);
+    alert(`[FALHA DE MEMÓRIA] O sistema não conseguiu salvar o estado: ${e.message}`);
   }
 }
 
@@ -58,7 +59,6 @@ function createGameStore() {
     },
     getSnapshotSize: () => buffer.getSize(),
     
-    // Tenta recuperar do LocalStorage no carregamento da página
     loadFromStorage: () => {
       try {
         const data = localStorage.getItem(STORAGE_KEY);
@@ -66,7 +66,6 @@ function createGameStore() {
           const parsed = JSON.parse(data);
           buffer.clear();
           for (const item of parsed.rounds) {
-             // Reconstrói as instâncias de ValueObjects e Entities que o JSON perdeu
              const pSum = RoundSum.create(item.pSum);
              const bSum = RoundSum.create(item.bSum);
              const round = Round.create(item.id, pSum, bSum, item.timestamp);
@@ -76,7 +75,7 @@ function createGameStore() {
           return parsed.isWarmedUp;
         }
       } catch (e) {
-        console.error("Erro ao recuperar estado corrompido. Limpando.", e);
+        console.error("Memória corrompida, limpando...", e);
         localStorage.removeItem(STORAGE_KEY);
       }
       return false;

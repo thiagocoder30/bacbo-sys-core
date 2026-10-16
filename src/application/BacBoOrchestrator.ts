@@ -40,8 +40,14 @@ export class BacBoOrchestrator {
     });
     unsubscribe();
 
+    // Motores isolados temporalmente
+    // Momentum usa apenas as últimas X rodadas (Memória Curta)
     const momentumResult = ThermalMomentumEngine.analyze(currentRounds);
+    
+    // Streaks foca nas repetições recentes
     const streakResult = TrendStreakEngine.analyze(currentRounds);
+    
+    // Cauda Longa varre o RingBuffer inteiro (Até 1000 rodadas - Memória Longa)
     const tieResult = LongTailTieEngine.analyze(currentRounds);
 
     const payload: AnalysisPayload = {
