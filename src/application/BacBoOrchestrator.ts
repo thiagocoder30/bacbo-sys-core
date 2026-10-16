@@ -13,30 +13,33 @@ export interface AnalysisPayload {
 
 export class BacBoOrchestrator {
   private paperCampaign: PaperCampaignUseCase;
+  private isWarmedUp: boolean = false;
 
   constructor(initialPaperBalance: number) {
     this.paperCampaign = new PaperCampaignUseCase(initialPaperBalance);
   }
 
-  /**
-   * Ponto de entrada central.
-   * Chamado pela UI quando o usuário insere uma nova rodada.
-   */
-  public processNewRound(round: Round): AnalysisPayload {
-    // 1. Reconcilia o caixa virtual (checa se a rodada atual ganhou apostas passadas)
-    this.paperCampaign.reconcileRound(round.getWinner());
+  public syncHistory(rounds: Round[]): void {
+    for (const round of rounds) {
+      gameStore.addRound(round);
+    }
+    this.isWarmedUp = true;
+  }
 
-    // 2. Atualiza o estado da memória O(1) e reatividade do Svelte
+  public processNewRound(round: Round): AnalysisPayload {
+    if (!this.isWarmedUp && gameStore.getSnapshotSize() === 0) {
+      console.warn("[Aviso] Iniciando operações sem Sync/Warmup da mesa.");
+    }
+
+    this.paperCampaign.reconcileRound(round.getWinner());
     gameStore.addRound(round);
 
-    // 3. Extrai a janela de histórico para análise
     let currentRounds: Round[] = [];
     const unsubscribe = gameStore.subscribe(state => {
       currentRounds = state.rounds;
     });
     unsubscribe();
 
-    // 4. Aciona as Engines Estocásticas (Fail Fast / Result Pattern)
     const momentumResult = ThermalMomentumEngine.analyze(currentRounds);
     const streakResult = TrendStreakEngine.analyze(currentRounds);
     const tieResult = LongTailTieEngine.analyze(currentRounds);
@@ -47,23 +50,18 @@ export class BacBoOrchestrator {
       tie: tieResult.isSuccess() ? tieResult.value : null
     };
 
-    // 5. Motor de Decisão Defensiva (Cruza os sinais antes de apostar)
     this.evaluateAndTrade(payload);
-
     return payload;
   }
 
   private evaluateAndTrade(payload: AnalysisPayload): void {
-    // Regra 1: Cauda Longa (Atraso de Empate 2 ou 12)
-    if (payload.tie && payload.tie.urgency >= 1.0) {
+    if (payload.tie && payload.tie.urgency >= 1.5) {
       this.paperCampaign.placeBet('TIE', 5); 
       return; 
     }
 
-    // Regra 2: Momentum Térmico vs Risco de Exaustão
     if (payload.momentum && payload.momentum.delta > 2.0) {
       if (payload.streak && payload.streak.dominant === payload.momentum.dominant && payload.streak.exhaustionRisk > 0.8) {
-        // Trade Bloqueado: Há força, mas a tendência está esticada demais.
         return; 
       }
       this.paperCampaign.placeBet(payload.momentum.dominant, 10);
