@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Dice } from '../../core/value-objects/Dice';
   import { RoundSum } from '../../core/value-objects/RoundSum';
   import { Round } from '../../core/entities/Round';
   import { BacBoOrchestrator } from '../../application/BacBoOrchestrator';
@@ -8,18 +7,19 @@
   export let orchestrator: BacBoOrchestrator;
   const dispatch = createEventDispatcher();
 
-  let p1: number | null = null; let p2: number | null = null;
-  let b1: number | null = null; let b2: number | null = null;
+  let pSum: number | null = null;
+  let bSum: number | null = null;
   let warmupRounds: Round[] = [];
 
+  const validSums = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
   function addWarmupRound() {
-    if (p1 === null || p2 === null || b1 === null || b2 === null) return;
+    if (pSum === null || bSum === null) return;
     try {
-      const pSum = RoundSum.create(Dice.create(p1), Dice.create(p2));
-      const bSum = RoundSum.create(Dice.create(b1), Dice.create(b2));
-      warmupRounds = [...warmupRounds, Round.create(`w_${Date.now()}`, pSum, bSum)];
-      p1 = null; p2 = null; b1 = null; b2 = null;
-    } catch (e) { console.error("Erro no Warmup:", e); }
+      const round = Round.create(`w_${Date.now()}`, RoundSum.create(pSum), RoundSum.create(bSum));
+      warmupRounds = [...warmupRounds, round];
+      pSum = null; bSum = null;
+    } catch (e) { console.error(e); }
   }
 
   function finishWarmup() {
@@ -29,40 +29,48 @@
 </script>
 
 <div class="warmup-container">
-  <h2>Sincronização da Mesa</h2>
-  <p>Insira os últimos resultados visíveis para hidratar os motores sem afetar o saldo virtual.</p>
-  
-  <div class="warmup-status">Rodadas em Buffer: <strong>{warmupRounds.length}</strong></div>
+  <h2>Warmup Ao Vivo (Alvo: 10 a 15 rodadas)</h2>
+  <div class="warmup-status">Rodadas Inseridas: <strong style="color: {warmupRounds.length >= 10 ? '#4caf50' : '#ff9800'}">{warmupRounds.length}</strong></div>
 
-  <div class="input-pad">
+  <div class="score-selection">
     <div class="side player">
-      <h3>Player</h3>
-      <select bind:value={p1}><option value={null}>D1</option>{#each [1,2,3,4,5,6] as v}<option value={v}>{v}</option>{/each}</select>
-      <select bind:value={p2}><option value={null}>D2</option>{#each [1,2,3,4,5,6] as v}<option value={v}>{v}</option>{/each}</select>
+      <h3>PLAYER {pSum !== null ? `(${pSum})` : ''}</h3>
+      <div class="grid">
+        {#each validSums as val}
+          <button class="num-btn {pSum === val ? 'selected-p' : ''}" on:click={() => pSum = val}>{val}</button>
+        {/each}
+      </div>
     </div>
     <div class="side banker">
-      <h3>Banker</h3>
-      <select bind:value={b1}><option value={null}>D1</option>{#each [1,2,3,4,5,6] as v}<option value={v}>{v}</option>{/each}</select>
-      <select bind:value={b2}><option value={null}>D2</option>{#each [1,2,3,4,5,6] as v}<option value={v}>{v}</option>{/each}</select>
+      <h3>BANKER {bSum !== null ? `(${bSum})` : ''}</h3>
+      <div class="grid">
+        {#each validSums as val}
+          <button class="num-btn {bSum === val ? 'selected-b' : ''}" on:click={() => bSum = val}>{val}</button>
+        {/each}
+      </div>
     </div>
   </div>
 
   <div class="actions">
-    <button class="add-btn" disabled={p1 === null || p2 === null || b1 === null || b2 === null} on:click={addWarmupRound}>+ ADD</button>
-    <button class="finish-btn" on:click={finishWarmup}>INICIAR RADAR ({warmupRounds.length} rds)</button>
+    <button class="add-btn" disabled={pSum === null || bSum === null} on:click={addWarmupRound}>+ ADICIONAR AO BUFFER</button>
+    <button class="finish-btn" on:click={finishWarmup}>INICIAR RADAR</button>
   </div>
 </div>
 
 <style>
-  .warmup-container { background: #1e1e1e; padding: 20px; border-radius: 8px; color: white; border: 2px dashed #4fa3d1; }
-  h2 { margin-top: 0; color: #4fa3d1; } p { color: #aaa; font-size: 14px; }
-  .warmup-status { background: #333; padding: 10px; border-radius: 4px; margin-bottom: 20px; text-align: center; }
-  .input-pad { display: flex; flex-direction: column; gap: 1rem; background: #2a2a2a; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
-  .side { display: flex; justify-content: space-between; align-items: center; }
-  .player h3 { color: #4fa3d1; margin: 0; } .banker h3 { color: #d14f4f; margin: 0; }
-  select { padding: 10px; background: #444; color: white; border: 1px solid #666; border-radius: 4px; font-size: 16px; margin-left: 5px; }
+  .warmup-container { background: #1e1e1e; padding: 15px; border-radius: 8px; color: white; border: 2px dashed #4fa3d1; margin-bottom: 20px;}
+  h2 { margin-top: 0; color: #4fa3d1; font-size: 18px; text-align: center;}
+  .warmup-status { background: #333; padding: 10px; border-radius: 4px; margin-bottom: 15px; text-align: center; font-size: 16px; }
+  .score-selection { display: flex; gap: 15px; margin-bottom: 15px; }
+  @media (max-width: 600px) { .score-selection { flex-direction: column; } }
+  .side { flex: 1; background: #2a2a2a; padding: 10px; border-radius: 6px; }
+  .player h3 { color: #4fa3d1; margin: 0 0 10px 0; text-align: center; font-size: 14px;}
+  .banker h3 { color: #d14f4f; margin: 0 0 10px 0; text-align: center; font-size: 14px;}
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .num-btn { background: #444; color: white; border: none; padding: 12px 0; border-radius: 4px; font-weight: bold; font-size: 16px; cursor: pointer; }
+  .selected-p { background: #4fa3d1; color: #000; } .selected-b { background: #d14f4f; color: #000; }
   .actions { display: flex; flex-direction: column; gap: 10px; }
   button { padding: 15px; border: none; border-radius: 4px; font-weight: bold; font-size: 14px; cursor: pointer; }
-  .add-btn { background: #555; color: white; } .add-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .add-btn { background: #555; color: white; } .add-btn:disabled { opacity: 0.5; }
   .finish-btn { background: #4caf50; color: white; }
 </style>
