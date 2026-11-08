@@ -2,8 +2,14 @@ export abstract class DomainError extends Error {
   protected constructor(message: string) {
     super(message);
     this.name = this.constructor.name;
-    // Evita vazamento de stack trace excessivo no client-side
-    Error.captureStackTrace?.(this, this.constructor);
+
+    // captureStackTrace é V8-only (Node/Chrome). Em engines que não
+    // expõem a API, o bloco é no-op. O cast isola a checagem de tipo
+    // do lib DOM/ESNext do projeto.
+    const ErrorCtor = Error as unknown as {
+      captureStackTrace?: (target: object, ctor?: Function) => void;
+    };
+    ErrorCtor.captureStackTrace?.(this, this.constructor);
   }
 }
 

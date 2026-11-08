@@ -1,80 +1,115 @@
 import { Round } from '../core/entities/Round';
-import { gameStore } from '../presentation/stores/gameStore';
 import { ThermalMomentumEngine, MomentumSignal } from './engines/ThermalMomentumEngine';
 import { TrendStreakEngine, StreakSignal } from './engines/TrendStreakEngine';
 import { LongTailTieEngine, TieOpportunitySignal } from './engines/LongTailTieEngine';
-import { PaperCampaignUseCase } from './paper-trading/PaperCampaignUseCase';
+
+export type TacticalStatus =
+  | 'ENTER_PLAYER'
+  | 'ENTER_BANKER'
+  | 'ENTER_TIE'
+  | 'BLOCKED_STREAK'
+  | 'BLOCKED_CHOP'
+  | 'BLOCKED_FLOW'
+  | 'WAIT_NEUTRAL';
+
+export interface TacticalVerdict {
+  status: TacticalStatus;
+  headline: string;
+  subtext: string;
+}
 
 export interface AnalysisPayload {
   momentum: MomentumSignal | null;
   streak: StreakSignal | null;
   tie: TieOpportunitySignal | null;
+  verdict: TacticalVerdict;
+  sampleSize: number;
 }
 
 export class BacBoOrchestrator {
-  private paperCampaign: PaperCampaignUseCase;
-  private isWarmedUp: boolean = false;
+  public analyze(rounds: readonly Round[]): AnalysisPayload {
+    const momentumRes = ThermalMomentumEngine.analyze(rounds);
+    const streakRes = TrendStreakEngine.analyze(rounds);
+    const tieRes = LongTailTieEngine.analyze(rounds);
 
-  constructor(initialPaperBalance: number) {
-    this.paperCampaign = new PaperCampaignUseCase(initialPaperBalance);
-  }
+    const momentum = momentumRes.isSuccess() ? momentumRes.value : null;
+    const streak = streakRes.isSuccess() ? streakRes.value : null;
+    const tie = tieRes.isSuccess() ? tieRes.value : null;
 
-  public syncHistory(rounds: Round[]): void {
-    for (const round of rounds) {
-      gameStore.addRound(round);
-    }
-    this.isWarmedUp = true;
-  }
+    const verdict = this.computeVerdict(rounds.length, momentum, streak, tie);
 
-  public processNewRound(round: Round): AnalysisPayload {
-    if (!this.isWarmedUp && gameStore.getSnapshotSize() === 0) {
-      console.warn("[Aviso] Iniciando operações sem Sync/Warmup da mesa.");
-    }
-
-    this.paperCampaign.reconcileRound(round.getWinner());
-    gameStore.addRound(round);
-
-    let currentRounds: Round[] = [];
-    const unsubscribe = gameStore.subscribe(state => {
-      currentRounds = state.rounds;
-    });
-    unsubscribe();
-
-    // Motores isolados temporalmente
-    // Momentum usa apenas as últimas X rodadas (Memória Curta)
-    const momentumResult = ThermalMomentumEngine.analyze(currentRounds);
-    
-    // Streaks foca nas repetições recentes
-    const streakResult = TrendStreakEngine.analyze(currentRounds);
-    
-    // Cauda Longa varre o RingBuffer inteiro (Até 1000 rodadas - Memória Longa)
-    const tieResult = LongTailTieEngine.analyze(currentRounds);
-
-    const payload: AnalysisPayload = {
-      momentum: momentumResult.isSuccess() ? momentumResult.value : null,
-      streak: streakResult.isSuccess() ? streakResult.value : null,
-      tie: tieResult.isSuccess() ? tieResult.value : null
+    return {
+      momentum,
+      streak,
+      tie,
+      verdict,
+      sampleSize: rounds.length
     };
-
-    this.evaluateAndTrade(payload);
-    return payload;
   }
 
-  private evaluateAndTrade(payload: AnalysisPayload): void {
-    if (payload.tie && payload.tie.urgency >= 1.5) {
-      this.paperCampaign.placeBet('TIE', 5); 
-      return; 
+  private computeVerdict(
+    sampleSize: number,
+    momentum: MomentumSignal | null,
+    streak: StreakSignal | null,
+    tie: TieOpportunitySignal | null
+  ): TacticalVerdict {
+    if (sampleSize < 6) {
+      return {
+        status: 'WAIT_NEUTRAL',
+        headline: `CALIBRANDO AMOSTRA (${sampleSize}/6)`,
+        subtext: 'Insira mais rodadas para estabilizar o erro padrão.'
+      };
     }
 
-    if (payload.momentum && payload.momentum.delta > 2.0) {
-      if (payload.streak && payload.streak.dominant === payload.momentum.dominant && payload.streak.exhaustionRisk > 0.8) {
-        return; 
+    // Prioridade 1: Anomalia Extrema de Empate (Poisson)
+    if (tie && tie.isActionable) {
+      const reason = tie.globalTieDelay >= 18
+        ? `Seca global de ${tie.globalTieDelay} rds (${(tie.globalPoissonConfidence * 100).toFixed(1)}% saturação)`
+        : `Atraso Elite 25:1/88:1 de ${tie.roundsSinceLast} rds`;
+      return {
+        status: 'ENTER_TIE',
+        headline: `🎯 GATILHO SNIPER: EMPATE (${tie.payoutOdds}:1+)`,
+        subtext: reason
+      };
+    }
+
+    // Prioridade 2: Anomalia Térmica (Δ >= 2.0 e Z >= 1.85σ)
+    if (momentum && momentum.delta >= 2.0 && momentum.zScore >= 1.85 && momentum.dominant !== 'NEUTRAL') {
+      if (streak && streak.isChoppy) {
+        return {
+          status: 'BLOCKED_CHOP',
+          headline: `⛔ BLOQUEIO: MESA EM PING-PONG (${(streak.chopRate * 100).toFixed(0)}%)`,
+          subtext: `Força em ${momentum.dominant}, mas a mesa está alternando cores.`
+        };
       }
-      this.paperCampaign.placeBet(payload.momentum.dominant, 10);
-    }
-  }
 
-  public getPaperBalance(): number {
-    return this.paperCampaign.getBalance();
+      if (streak && streak.dominant === momentum.dominant && streak.exhaustionRisk > 0.8) {
+        return {
+          status: 'BLOCKED_STREAK',
+          headline: `⛔ BLOQUEIO: EXAUSTÃO EM ${streak.dominant} (${streak.consecutiveCount}x)`,
+          subtext: `Risco estatístico de quebra em ${(streak.exhaustionRisk * 100).toFixed(0)}%.`
+        };
+      }
+
+      if (!momentum.flowConfirmed) {
+        return {
+          status: 'BLOCKED_FLOW',
+          headline: `⏸️ AGUARDANDO CONFIRMAÇÃO DE FLUXO`,
+          subtext: `${momentum.dominant} domina (Δ ${momentum.delta.toFixed(2)}), mas última rodada foi contrária.`
+        };
+      }
+
+      return {
+        status: momentum.dominant === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
+        headline: `⚡ SNIPER: ENTRAR ${momentum.dominant}`,
+        subtext: `Assimetria confirmada: Δ ${momentum.delta.toFixed(2)} | Z-Score ${momentum.zScore.toFixed(2)}σ`
+      };
+    }
+
+    return {
+      status: 'WAIT_NEUTRAL',
+      headline: 'MESA EM EQUILÍBRIO ESTOCÁSTICO',
+      subtext: 'Nenhuma vantagem matemática limpa neste giro. Preserve a banca.'
+    };
   }
 }

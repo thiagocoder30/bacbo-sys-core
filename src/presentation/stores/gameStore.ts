@@ -1,86 +1,116 @@
 import { writable } from 'svelte/store';
 import { RingBuffer } from '../../infrastructure/memory/RingBuffer';
 import { Round } from '../../core/entities/Round';
-import { RoundSum } from '../../core/value-objects/RoundSum'; 
+import { IRoundRepository, IConfigRepository } from '../../application/ports/IRepository';
+import { LocalStorageRoundRepository } from '../../infrastructure/database/LocalStorageRoundRepository';
+import { LocalStorageConfigRepository } from '../../infrastructure/database/LocalStorageConfigRepository';
 
 const MAX_ROUNDS_IN_MEMORY = 1000;
-const STORAGE_KEY = '@BacBoCore:state';
+export const MIN_SAMPLE_SIZE = 6;
 
 export interface GameState {
   rounds: Round[];
   totalRoundsProcessed: number;
   isWarmedUp: boolean;
+  lastError: string | null;
 }
 
-const buffer = new RingBuffer<Round>(MAX_ROUNDS_IN_MEMORY);
-
-function saveStateToStorage(isWarmedUp: boolean) {
-  try {
-    const serialized = buffer.toArray().map(r => ({
-      id: r.getId(),
-      pSum: r.getPlayerSum().getValue(),
-      bSum: r.getBankerSum().getValue(),
-      timestamp: r.getTimestamp()
-    }));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ rounds: serialized, isWarmedUp }));
-  } catch (e: any) {
-    // Agora o sistema não morre em silêncio. Se a persistência quebrar, ele te avisa na tela.
-    console.error("CRASH NA PERSISTÊNCIA:", e);
-    alert(`[FALHA DE MEMÓRIA] O sistema não conseguiu salvar o estado: ${e.message}`);
-  }
+export interface GameStoreDeps {
+  roundRepo: IRoundRepository;
+  configRepo: IConfigRepository;
 }
 
-function createGameStore() {
+export function createGameStore(deps: GameStoreDeps) {
+  const buffer = new RingBuffer<Round>(MAX_ROUNDS_IN_MEMORY);
   const { subscribe, set, update } = writable<GameState>({
     rounds: [],
     totalRoundsProcessed: 0,
-    isWarmedUp: false
+    isWarmedUp: false,
+    lastError: null
   });
 
   return {
     subscribe,
-    addRound: (round: Round, isWarmedUp: boolean = true) => {
+
+    addRound: (round: Round): Round[] => {
       buffer.push(round);
-      update(state => {
-        saveStateToStorage(isWarmedUp);
-        return { rounds: buffer.toArray(), totalRoundsProcessed: state.totalRoundsProcessed + 1, isWarmedUp };
-      });
-    },
-    hydrate: (initialRounds: Round[], isWarmedUp: boolean = true) => {
-      buffer.clear();
-      for (const r of initialRounds) buffer.push(r);
-      set({ rounds: buffer.toArray(), totalRoundsProcessed: initialRounds.length, isWarmedUp });
-      saveStateToStorage(isWarmedUp);
-    },
-    clear: () => {
-      buffer.clear();
-      localStorage.removeItem(STORAGE_KEY);
-      set({ rounds: [], totalRoundsProcessed: 0, isWarmedUp: false });
-    },
-    getSnapshotSize: () => buffer.getSize(),
-    
-    loadFromStorage: () => {
-      try {
-        const data = localStorage.getItem(STORAGE_KEY);
-        if (data) {
-          const parsed = JSON.parse(data);
-          buffer.clear();
-          for (const item of parsed.rounds) {
-             const pSum = RoundSum.create(item.pSum);
-             const bSum = RoundSum.create(item.bSum);
-             const round = Round.create(item.id, pSum, bSum, item.timestamp);
-             buffer.push(round);
-          }
-          set({ rounds: buffer.toArray(), totalRoundsProcessed: parsed.rounds.length, isWarmedUp: parsed.isWarmedUp });
-          return parsed.isWarmedUp;
+      const current = buffer.toArray();
+      void deps.roundRepo.save(round).then(r => {
+        if (r.isFailure()) {
+          update(s => ({ ...s, lastError: `Persistência: ${r.error.message}` }));
         }
-      } catch (e) {
-        console.error("Memória corrompida, limpando...", e);
-        localStorage.removeItem(STORAGE_KEY);
+      });
+      update(state => ({
+        rounds: current,
+        totalRoundsProcessed: state.totalRoundsProcessed + 1,
+        isWarmedUp: state.isWarmedUp,
+        lastError: null
+      }));
+      return current;
+    },
+
+    undoLastRound: (): Round[] => {
+      buffer.pop();
+      const current = buffer.toArray();
+      update(state => {
+        const stillWarmed = state.isWarmedUp && current.length >= MIN_SAMPLE_SIZE;
+        if (state.isWarmedUp && !stillWarmed) {
+          void deps.configRepo.setWarmedUp(false);
+        }
+        return {
+          rounds: current,
+          totalRoundsProcessed: Math.max(0, state.totalRoundsProcessed - 1),
+          isWarmedUp: stillWarmed,
+          lastError: null
+        };
+      });
+      return current;
+    },
+
+    /**
+     * Tenta ativar o radar. Retorna false se gate não for satisfeito.
+     */
+    setWarmedUp: (status: boolean): boolean => {
+      const current = buffer.toArray();
+      if (status && current.length < MIN_SAMPLE_SIZE) return false;
+      void deps.configRepo.setWarmedUp(status);
+      update(state => ({ ...state, isWarmedUp: status }));
+      return true;
+    },
+
+    getRounds: (): Round[] => buffer.toArray(),
+
+    clear: (): void => {
+      buffer.clear();
+      void deps.roundRepo.clear();
+      void deps.configRepo.setWarmedUp(false);
+      set({ rounds: [], totalRoundsProcessed: 0, isWarmedUp: false, lastError: null });
+    },
+
+    loadFromStorage: async (): Promise<boolean> => {
+      const result = await deps.roundRepo.getLatest(MAX_ROUNDS_IN_MEMORY);
+      if (result.isFailure()) {
+        set({ rounds: [], totalRoundsProcessed: 0, isWarmedUp: false, lastError: result.error.message });
+        return false;
       }
-      return false;
+      buffer.clear();
+      for (const r of result.value) buffer.push(r);
+      const current = buffer.toArray();
+      const persistedWarmed = await deps.configRepo.getWarmedUp();
+      const isWarmedUp = persistedWarmed && current.length >= MIN_SAMPLE_SIZE;
+      set({
+        rounds: current,
+        totalRoundsProcessed: current.length,
+        isWarmedUp,
+        lastError: null
+      });
+      return isWarmedUp;
     }
   };
 }
 
-export const gameStore = createGameStore();
+/** Singleton para todos os componentes importarem. */
+export const gameStore = createGameStore({
+  roundRepo: new LocalStorageRoundRepository(MAX_ROUNDS_IN_MEMORY),
+  configRepo: new LocalStorageConfigRepository()
+});

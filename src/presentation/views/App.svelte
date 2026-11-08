@@ -5,27 +5,36 @@
   import InputPad from '../components/InputPad.svelte';
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
-  
-  const orchestrator = new BacBoOrchestrator(1000);
-  let lastAnalysis: AnalysisPayload | null = null;
-  let isWarmedUp = false;
-  $: paperBalance = orchestrator.getPaperBalance();
 
-  onMount(() => {
-    isWarmedUp = gameStore.loadFromStorage();
+  const orchestrator = new BacBoOrchestrator();
+  let lastAnalysis: AnalysisPayload | null = null;
+
+  $: isWarmedUp = $gameStore.isWarmedUp;
+  $: sampleSize = $gameStore.rounds.length;
+  $: lastError = $gameStore.lastError;
+
+  // Limpa análise ao sair de live (reset/undo abaixo do gate)
+  $: if (!isWarmedUp) lastAnalysis = null;
+
+  onMount(async () => {
+    const wasWarmedUp = await gameStore.loadFromStorage();
+    if (wasWarmedUp && gameStore.getRounds().length > 0) {
+      lastAnalysis = orchestrator.analyze(gameStore.getRounds());
+    }
   });
+
+  // Fallback: após ativar warmup, gera análise inicial
+  $: if (isWarmedUp && $gameStore.rounds.length > 0 && !lastAnalysis) {
+    lastAnalysis = orchestrator.analyze($gameStore.rounds);
+  }
 
   function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload }>) {
     lastAnalysis = event.detail.analysis;
-    paperBalance = orchestrator.getPaperBalance();
   }
 
-  function handleWarmupComplete() { isWarmedUp = true; }
-  
   function forceReset() {
-    if(confirm("Deseja realmente encerrar a sessão e limpar os dados da mesa?")) {
+    if (confirm('Deseja realmente zerar a memória estocástica da mesa?')) {
       gameStore.clear();
-      isWarmedUp = false;
       lastAnalysis = null;
     }
   }
@@ -34,65 +43,163 @@
 <main class="app-container">
   <header>
     <div class="logo-area">
-      <h1>BACBO.SYS <span>CORE</span></h1>
-      <button class="reset-btn" on:click={forceReset}>🔄 ENCERRAR</button>
+      <h1>BACBO<span>.SYS</span></h1>
+      <span class="version-pill">SIX SIGMA</span>
     </div>
     <div class="status-bar">
-      <span class="mode-badge">PAPER ONLY</span>
-      <span class="balance">Caixa Virtual: U$ {paperBalance.toFixed(2)}</span>
+      <div class="telemetry-pill">
+        <span class="pill-label">AMOSTRA</span>
+        <span class="pill-value">{sampleSize} RDS</span>
+      </div>
+      <div class="telemetry-pill">
+        <span class="pill-label">REGIME</span>
+        <span class="pill-value {lastAnalysis?.streak?.isChoppy ? 'warn' : 'ok'}">
+          {lastAnalysis?.streak?.regime === 'CHOP' ? 'PING-PONG' : (lastAnalysis?.streak?.regime === 'TREND' ? 'TENDÊNCIA' : 'EQUILÍBRIO')}
+        </span>
+      </div>
+      <button class="reset-btn" on:click={forceReset}>🔄 RESET</button>
     </div>
   </header>
 
+  {#if lastError}
+    <div class="error-banner">{lastError}</div>
+  {/if}
+
   {#if !isWarmedUp}
-    <WarmupPad {orchestrator} on:warmupComplete={handleWarmupComplete} />
+    <WarmupPad />
+    <Roadmap />
   {:else}
     <div class="grid-layout">
       <section class="input-section">
         <InputPad {orchestrator} on:roundProcessed={handleRoundProcessed} />
-        <div class="signals-panel">
-          <h3>Radar Estocástico</h3>
-          {#if !lastAnalysis}
-            <p class="waiting">Aguardando dados da mesa...</p>
-          {:else}
-            <div class="signal-box">
-              {#if lastAnalysis.tie && lastAnalysis.tie.urgency >= 1.5}
-                <div class="alert tie-alert">🔥 CAUDA LONGA (Empate 88:1) <br><small>Atraso de {lastAnalysis.tie.roundsSinceLast} rodadas.</small></div>
-              {/if}
-              {#if lastAnalysis.momentum && lastAnalysis.momentum.delta > 2.0}
-                <div class="alert momentum-alert">⚡ MOMENTUM: {lastAnalysis.momentum.dominant} <br><small>Vantagem: {lastAnalysis.momentum.delta.toFixed(2)} pontos</small></div>
-              {/if}
-              {#if lastAnalysis.streak && lastAnalysis.streak.exhaustionRisk > 0.8}
-                <div class="alert risk-alert">⚠️ RISCO DE QUEBRA: {lastAnalysis.streak.dominant} <br><small>Sequência esticada ({lastAnalysis.streak.consecutiveCount}x).</small></div>
-              {/if}
-              {#if !lastAnalysis.tie && !lastAnalysis.momentum && (!lastAnalysis.streak || lastAnalysis.streak.exhaustionRisk <= 0.8)}
-                <p class="neutral">Mesa estável. Sem padrões acionáveis.</p>
+
+        <div class="signals-panel-enterprise">
+          <div class="panel-header">
+            <h3>CÉREBROS MATEMÁTICOS (TELEMETRIA O(1))</h3>
+            <div class="pulse-indicator {lastAnalysis ? 'active' : ''}"></div>
+          </div>
+
+          <div class="telemetry-grid">
+            <!-- CARD 1: FORÇA TÉRMICA + Z-SCORE -->
+            <div class="telemetry-card">
+              <span class="t-label">Momentum (Δ / Z-Score)</span>
+              {#if lastAnalysis?.momentum && lastAnalysis.momentum.dominant !== 'NEUTRAL'}
+                <strong class="t-value {lastAnalysis.momentum.isActionable ? 'highlight-momentum' : 'muted'}">
+                  {lastAnalysis.momentum.dominant} (Δ {lastAnalysis.momentum.delta.toFixed(2)} | {lastAnalysis.momentum.zScore.toFixed(2)}σ)
+                </strong>
+                <small class="t-sub">Fluxo: {lastAnalysis.momentum.flowConfirmed ? 'Confirmado ✓' : 'Contrário ✗'}</small>
+              {:else}
+                <span class="t-value muted">Neutro (Δ 0.00)</span>
+                <small class="t-sub">Equilíbrio térmico</small>
               {/if}
             </div>
-          {/if}
+
+            <!-- CARD 2: EXAUSTÃO & PING-PONG -->
+            <div class="telemetry-card">
+              <span class="t-label">Exaustão & Entropia</span>
+              {#if lastAnalysis?.streak && lastAnalysis.streak.dominant !== 'NONE'}
+                <strong class="t-value {lastAnalysis.streak.exhaustionRisk > 0.8 || lastAnalysis.streak.isChoppy ? 'highlight-risk' : 'muted'}">
+                  {(lastAnalysis.streak.exhaustionRisk * 100).toFixed(0)}% ({lastAnalysis.streak.consecutiveCount}x {lastAnalysis.streak.dominant})
+                </strong>
+                <small class="t-sub">Alternância (Chop): {(lastAnalysis.streak.chopRate * 100).toFixed(0)}%</small>
+              {:else}
+                <span class="t-value muted">0% (0x)</span>
+                <small class="t-sub">Sem repetições</small>
+              {/if}
+            </div>
+
+            <!-- CARD 3: POISSON DE EMPATES -->
+            <div class="telemetry-card full-width">
+              <span class="t-label">Pressão de Empate (Distribuição de Poisson)</span>
+              {#if lastAnalysis?.tie}
+                <div class="tie-dual-row">
+                  <div class="tie-col">
+                    <span class="tie-mini-label">Seca Global (Alvo: 9 rds)</span>
+                    <div class="tie-progress">
+                      <div class="progress-bar"><div class="progress-fill" style="width: {Math.min(lastAnalysis.tie.globalPoissonConfidence * 100, 100)}%"></div></div>
+                      <strong class="t-value {lastAnalysis.tie.globalTieDelay >= 18 ? 'highlight-tie' : 'muted'}">
+                        {lastAnalysis.tie.globalTieDelay}r ({(lastAnalysis.tie.globalPoissonConfidence * 100).toFixed(0)}%)
+                      </strong>
+                    </div>
+                  </div>
+                  <div class="tie-col">
+                    <span class="tie-mini-label">Elite 25:1/88:1 (Alvo: 130 rds)</span>
+                    <div class="tie-progress">
+                      <div class="progress-bar"><div class="progress-fill" style="width: {Math.min(lastAnalysis.tie.poissonConfidence * 100, 100)}%"></div></div>
+                      <strong class="t-value {lastAnalysis.tie.urgency >= 1.35 ? 'highlight-tie' : 'muted'}">
+                        {lastAnalysis.tie.roundsSinceLast}r ({(lastAnalysis.tie.poissonConfidence * 100).toFixed(0)}%)
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              {:else}
+                <span class="t-value muted">Calculando distribuição...</span>
+              {/if}
+            </div>
+          </div>
+
+          <!-- VEREDITO TÁTICO EXECUTIVO -->
+          <div class="signal-decision">
+            {#if lastAnalysis}
+              <div class="alert {
+                lastAnalysis.verdict.status === 'ENTER_PLAYER' ? 'player-alert' :
+                lastAnalysis.verdict.status === 'ENTER_BANKER' ? 'banker-alert' :
+                lastAnalysis.verdict.status === 'ENTER_TIE' ? 'tie-alert' :
+                lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
+              }">
+                <div class="verdict-headline">{lastAnalysis.verdict.headline}</div>
+                <div class="verdict-subtext">{lastAnalysis.verdict.subtext}</div>
+              </div>
+            {:else}
+              <div class="alert neutral-alert">Aguardando calibração...</div>
+            {/if}
+          </div>
         </div>
       </section>
-      <section class="roadmap-section">
-        <Roadmap />
-      </section>
+      <section class="roadmap-section"><Roadmap /></section>
     </div>
   {/if}
 </main>
 
 <style>
-  :global(body) { margin: 0; padding: 0; font-family: 'Courier New', monospace; background-color: #121212; color: #e0e0e0; }
-  .app-container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-  header { display: flex; flex-direction: column; gap: 10px; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
-  .logo-area { display: flex; justify-content: space-between; align-items: center; }
-  h1 { margin: 0; font-size: 24px; color: #fff; } h1 span { color: #4caf50; }
-  .reset-btn { background: #333; color: white; border: 1px solid #555; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-family: monospace;}
-  .status-bar { display: flex; gap: 15px; align-items: center; justify-content: flex-end;}
-  .mode-badge { background: #d32f2f; color: white; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
-  .balance { font-size: 18px; font-weight: bold; color: #4caf50; }
-  .grid-layout { display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
-  @media (max-width: 768px) { .grid-layout { grid-template-columns: 1fr; } }
-  .signals-panel { margin-top: 20px; background: #1e1e1e; padding: 15px; border-radius: 8px; }
-  .signals-panel h3 { margin-top: 0; font-size: 14px; color: #aaa; text-transform: uppercase; }
-  .alert { padding: 10px; margin-bottom: 10px; border-radius: 4px; font-weight: bold; font-size: 14px; }
-  .tie-alert { background: #4caf50; color: #000; } .momentum-alert { background: #ff9800; color: #000; } .risk-alert { background: #f44336; color: #fff; }
-  .waiting, .neutral { color: #666; font-style: italic; font-size: 14px; }
+  :global(body) { margin: 0; padding: 0; font-family: -apple-system, sans-serif; background-color: #09090b; color: #e4e4e7; touch-action: manipulation; }
+  .app-container { max-width: 1200px; margin: 0 auto; padding: 10px; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #27272a; padding-bottom: 10px; margin-bottom: 12px; }
+  .logo-area { display: flex; align-items: center; gap: 8px; }
+  .logo-area h1 { margin: 0; font-size: 19px; font-weight: 800; color: #fff; }
+  .logo-area h1 span { color: #22c55e; }
+  .version-pill { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.4); font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
+  .status-bar { display: flex; gap: 6px; align-items: center; }
+  .telemetry-pill { display: flex; flex-direction: column; align-items: flex-end; background: #18181b; padding: 4px 8px; border-radius: 6px; border: 1px solid #27272a; }
+  .pill-label { font-size: 8px; color: #71717a; font-weight: 700; }
+  .pill-value { font-size: 11px; font-weight: 800; color: #e4e4e7; font-family: monospace; }
+  .pill-value.warn { color: #f59e0b; } .pill-value.ok { color: #22c55e; }
+  .reset-btn { background: #18181b; color: #a1a1aa; border: 1px solid #3f3f46; padding: 8px 10px; border-radius: 6px; font-size: 11px; font-weight: bold; cursor: pointer; }
+  .error-banner { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); padding: 8px 10px; border-radius: 6px; font-size: 11px; margin-bottom: 12px; text-align: center; font-family: monospace; }
+  .grid-layout { display: flex; flex-direction: column; gap: 12px; }
+  .signals-panel-enterprise { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .panel-header h3 { margin: 0; font-size: 10px; font-weight: 800; color: #a1a1aa; letter-spacing: 0.5px; }
+  .pulse-indicator { width: 8px; height: 8px; border-radius: 50%; background: #3f3f46; } .pulse-indicator.active { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; } .full-width { grid-column: 1 / -1; }
+  .telemetry-card { background: #09090b; border: 1px solid #27272a; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+  .t-label { font-size: 9px; color: #71717a; text-transform: uppercase; font-weight: 700; }
+  .t-value { font-size: 12px; font-family: monospace; }
+  .t-sub { font-size: 10px; color: #71717a; font-family: monospace; }
+  .muted { color: #a1a1aa; } .highlight-momentum { color: #f59e0b; } .highlight-risk { color: #ef4444; } .highlight-tie { color: #22c55e; }
+  .tie-dual-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+  .tie-col { display: flex; flex-direction: column; gap: 3px; }
+  .tie-mini-label { font-size: 9px; color: #71717a; }
+  .tie-progress { display: flex; align-items: center; gap: 6px; }
+  .progress-bar { flex: 1; height: 4px; background: #27272a; border-radius: 2px; overflow: hidden; }
+  .progress-fill { height: 100%; background: #22c55e; transition: width 0.3s; }
+  .signal-decision { border-top: 1px solid #27272a; padding-top: 10px; }
+  .alert { padding: 10px; border-radius: 6px; text-align: center; display: flex; flex-direction: column; gap: 3px; }
+  .verdict-headline { font-size: 12px; font-weight: 800; letter-spacing: 0.5px; }
+  .verdict-subtext { font-size: 10px; opacity: 0.85; font-family: monospace; }
+  .player-alert { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+  .banker-alert { background: rgba(248, 113, 113, 0.15); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.4); }
+  .tie-alert { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.4); }
+  .risk-alert { background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
+  .neutral-alert { color: #a1a1aa; border: 1px dashed #3f3f46; }
 </style>

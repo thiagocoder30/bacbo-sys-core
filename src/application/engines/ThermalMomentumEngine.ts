@@ -1,87 +1,71 @@
 import { Round } from '../../core/entities/Round';
 import { Result, success, failure } from '../utils/Result';
 
-// Erros Específicos para a Engine (Fail Fast sem Throw)
-export class InsufficientDataError extends Error {
-  constructor(required: number, current: number) {
-    super(`Dados insuficientes para análise térmica. Necessário: ${required}, Atual: ${current}`);
-    this.name = 'InsufficientDataError';
-  }
-}
-
-export class WeakMomentumError extends Error {
-  constructor(delta: number) {
-    super(`Assimetria térmica muito baixa (${delta.toFixed(2)}). Padrão invisível ou inexistente.`);
-    this.name = 'WeakMomentumError';
-  }
-}
-
-// Tipo Literal do Sinal de Sucesso
 export interface MomentumSignal {
-  dominant: 'PLAYER' | 'BANKER';
-  delta: number;           // Qual o tamanho da vantagem
-  playerAvgForce: number;  // Força média (pontos de margem) do Player
-  bankerAvgForce: number;  // Força média (pontos de margem) do Banker
+  dominant: 'PLAYER' | 'BANKER' | 'NEUTRAL';
+  delta: number;
+  ewmaDelta: number;
+  zScore: number;
+  flowConfirmed: boolean;
+  isActionable: boolean;
 }
 
 export class ThermalMomentumEngine {
-  /**
-   * Analisa a assimetria térmica (Momentum) em complexidade O(n).
-   * @param rounds Histórico extraído do RingBuffer (Array limpo)
-   * @param windowSize Quantas rodadas olhar para trás (padrão: 10)
-   * @param minDelta Diferença mínima exigida para sinalizar entrada (padrão: 1.5)
-   */
-  public static analyze(
-    rounds: Round[], 
-    windowSize: number = 10,
-    minDelta: number = 1.5
-  ): Result<MomentumSignal, Error> {
-    
-    // Fail Fast 1: Precisamos de uma janela mínima
-    if (rounds.length < windowSize) {
-      return failure(new InsufficientDataError(windowSize, rounds.length));
+  private static readonly WINDOW_SIZE = 10;
+  // Desvio padrão teórico da diferença de 2d6 vs 2d6: sqrt(35/6 + 35/6) = 3.41565
+  private static readonly THEORETICAL_DIFF_STD = 3.41565;
+
+  public static analyze(rounds: readonly Round[]): Result<MomentumSignal, Error> {
+    if (rounds.length === 0) return failure(new Error("Sem dados suficientes"));
+
+    const window = rounds.slice(-this.WINDOW_SIZE);
+    const n = window.length;
+    const alpha = 2 / (n + 1);
+
+    let pSumTotal = 0;
+    let bSumTotal = 0;
+    let ewmaDiff = window[0].getPlayerSum().getValue() - window[0].getBankerSum().getValue();
+
+    for (let i = 0; i < n; i++) {
+      const p = window[i].getPlayerSum().getValue();
+      const b = window[i].getBankerSum().getValue();
+      const diff = p - b;
+      pSumTotal += p;
+      bSumTotal += b;
+      ewmaDiff = i === 0 ? diff : (alpha * diff) + ((1 - alpha) * ewmaDiff);
     }
 
-    // Isola os últimos 'windowSize' elementos (Alocação mínima, apenas referências)
-    const window = rounds.slice(-windowSize);
+    const rawDiff = (pSumTotal - bSumTotal) / n;
+    const delta = Math.abs(rawDiff);
+    const ewmaDelta = Math.abs(ewmaDiff);
 
-    let playerForceSum = 0;
-    let playerWins = 0;
-    let bankerForceSum = 0;
-    let bankerWins = 0;
+    // Erro padrão ajustado pelo tamanho da janela atual
+    const standardError = this.THEORETICAL_DIFF_STD / Math.sqrt(n);
+    const zScore = ewmaDelta / standardError;
 
-    // Loop estrito em O(n) iterando apenas na janela. Zero filter() ou reduce() aninhados.
-    for (let i = 0; i < window.length; i++) {
-      const round = window[i];
-      const winner = round.getWinner();
-      const force = round.getForceMargin(); // Traz o módulo da diferença matemática
+    const dominant: 'PLAYER' | 'BANKER' | 'NEUTRAL' =
+      ewmaDiff > 0.05 ? 'PLAYER' : (ewmaDiff < -0.05 ? 'BANKER' : 'NEUTRAL');
 
-      if (winner === 'PLAYER') {
-        playerForceSum += force;
-        playerWins++;
-      } else if (winner === 'BANKER') {
-        bankerForceSum += force;
-        bankerWins++;
+    // Confirmação de fluxo imediato: o último giro não-empate deve convergir com o lado dominante
+    let lastNonTieWinner: 'PLAYER' | 'BANKER' | null = null;
+    for (let i = window.length - 1; i >= 0; i--) {
+      const w = window[i].getWinner();
+      if (w !== 'TIE') {
+        lastNonTieWinner = w;
+        break;
       }
     }
 
-    const playerAvgForce = playerWins > 0 ? playerForceSum / playerWins : 0;
-    const bankerAvgForce = bankerWins > 0 ? bankerForceSum / bankerWins : 0;
-
-    const delta = Math.abs(playerAvgForce - bankerAvgForce);
-
-    // Fail Fast 2: Se a assimetria for menor que o delta seguro, não há padrão acionável
-    if (delta < minDelta) {
-      return failure(new WeakMomentumError(delta));
-    }
-
-    const dominant: 'PLAYER' | 'BANKER' = playerAvgForce > bankerAvgForce ? 'PLAYER' : 'BANKER';
+    const flowConfirmed = dominant !== 'NEUTRAL' && lastNonTieWinner === dominant;
+    const isActionable = n >= 6 && delta >= 2.0 && zScore >= 1.85 && flowConfirmed;
 
     return success({
       dominant,
       delta,
-      playerAvgForce,
-      bankerAvgForce
+      ewmaDelta,
+      zScore,
+      flowConfirmed,
+      isActionable
     });
   }
 }

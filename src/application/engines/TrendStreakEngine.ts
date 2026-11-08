@@ -1,71 +1,85 @@
 import { Round, WinnerState } from '../../core/entities/Round';
 import { Result, success, failure } from '../utils/Result';
 
-export class StreakExhaustedError extends Error {
-  constructor() {
-    super(`Padrão não encontrado ou sequência atual muito instável.`);
-    this.name = 'StreakExhaustedError';
-  }
-}
-
-export type StreakType = 'REPEATING' | 'PING_PONG';
+export type TableRegime = 'TREND' | 'CHOP' | 'NEUTRAL';
 
 export interface StreakSignal {
-  type: StreakType;
-  dominant: WinnerState | null; // Null se for ping-pong
+  dominant: WinnerState | 'NONE';
   consecutiveCount: number;
-  exhaustionRisk: number; // 0.0 a 1.0 (1.0 = quebra estatisticamente iminente)
+  exhaustionRisk: number;
+  chopRate: number;
+  isChoppy: boolean;
+  regime: TableRegime;
 }
 
 export class TrendStreakEngine {
-  /**
-   * Analisa a sequência atual em O(n), partindo do mais recente para trás.
-   * @param rounds Histórico (RingBuffer toArray - cronológico: índice 0 = antigo, último = atual)
-   * @param minStreak Mínimo de repetições para considerar padrão
-   */
-  public static analyze(
-    rounds: Round[],
-    minStreak: number = 3
-  ): Result<StreakSignal, Error> {
-    if (rounds.length < minStreak) {
-      return failure(new StreakExhaustedError());
+  /** 12 não-empates → 11 transições. */
+  private static readonly CHOP_WINDOW = 12;
+  /** Mínimo de transições para poder estatístico. */
+  private static readonly MIN_TRANSITIONS = 10;
+  /** Nível de significância one-sided (H0: alternância = moeda justa). */
+  private static readonly CHOP_ALPHA = 0.05;
+
+  /** P(X ≥ k) com X ~ Binomial(n, p). */
+  private static binomialTail(n: number, k: number, p: number = 0.5): number {
+    let sum = 0;
+    for (let i = k; i <= n; i++) {
+      let coeff = 1;
+      for (let j = 0; j < i; j++) coeff = (coeff * (n - j)) / (j + 1);
+      sum += coeff * Math.pow(p, i) * Math.pow(1 - p, n - i);
+    }
+    return sum;
+  }
+
+  public static analyze(rounds: readonly Round[]): Result<StreakSignal, Error> {
+    if (rounds.length === 0) return failure(new Error('Sem dados suficientes'));
+
+    const nonTieWinners: ('PLAYER' | 'BANKER')[] = [];
+    for (let i = 0; i < rounds.length; i++) {
+      const w = rounds[i].getWinner();
+      if (w === 'PLAYER' || w === 'BANKER') nonTieWinners.push(w);
     }
 
-    // Lemos de trás para frente (O(n) limitado à quebra do padrão)
-    let currentStreakCount = 1;
-    const lastWinner = rounds[rounds.length - 1].getWinner();
-    
-    // Ignoramos Empates para contar Streaks de P/B puros, ou re-inserimos na regra
-    // Regra BacBo: Empate geralmente não quebra streak de Player/Banker, mas para
-    // rigor matemático estrito, se der empate, a streak de repetição pura pausa.
-    
-    // Teste 1: Repetição Contínua (Repeating)
-    for (let i = rounds.length - 2; i >= 0; i--) {
-      if (rounds[i].getWinner() === lastWinner) {
-        currentStreakCount++;
-      } else if (rounds[i].getWinner() === 'TIE') {
-        continue; // Ignora o empate na contagem de quebra, mas não soma à streak
-      } else {
-        break; // Quebrou o padrão
-      }
-    }
-
-    if (currentStreakCount >= minStreak && lastWinner !== 'TIE') {
-      // Cálculo de exaustão simplificado (probabilidade de 50/50 em Bernoulli)
-      // A cada rodada extra, a chance de continuar divide por 2. 
-      // Em 5 rodadas, o risco de quebra beira 96%.
-      const exhaustionRisk = Math.min(1.0, 1 - Math.pow(0.5, currentStreakCount));
-      
+    if (nonTieWinners.length === 0) {
       return success({
-        type: 'REPEATING',
-        dominant: lastWinner,
-        consecutiveCount: currentStreakCount,
-        exhaustionRisk
+        dominant: 'NONE',
+        consecutiveCount: 0,
+        exhaustionRisk: 0,
+        chopRate: 0,
+        isChoppy: false,
+        regime: 'NEUTRAL'
       });
     }
 
-    // (Espaço reservado O(n) para a lógica de PING_PONG futura)
-    
-    return failure(new StreakExhaustedError());
+    const currentWinner = nonTieWinners[nonTieWinners.length - 1];
+    let count = 0;
+    for (let i = nonTieWinners.length - 1; i >= 0; i--) {
+      if (nonTieWinners[i] === currentWinner) count++;
+      else break;
+    }
+
+    const recent = nonTieWinners.slice(-this.CHOP_WINDOW);
+    let alternations = 0;
+    for (let i = 1; i < recent.length; i++) {
+      if (recent[i] !== recent[i - 1]) alternations++;
+    }
+    const transitions = recent.length - 1;
+    const chopRate = transitions > 0 ? alternations / transitions : 0;
+
+    const hasEnoughData = transitions >= this.MIN_TRANSITIONS;
+    const pValue = hasEnoughData ? this.binomialTail(transitions, alternations) : 1;
+    const isChoppy = hasEnoughData && pValue < this.CHOP_ALPHA;
+
+    const exhaustionRisk = 1 - Math.pow(0.5, count);
+    const regime: TableRegime = isChoppy ? 'CHOP' : (count >= 3 ? 'TREND' : 'NEUTRAL');
+
+    return success({
+      dominant: currentWinner,
+      consecutiveCount: count,
+      exhaustionRisk,
+      chopRate,
+      isChoppy,
+      regime
+    });
   }
 }

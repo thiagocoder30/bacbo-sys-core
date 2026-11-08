@@ -1,4 +1,5 @@
 import { RoundSum } from '../value-objects/RoundSum';
+import { InvalidEntityIdError } from '../errors/DomainError';
 
 export type WinnerState = 'PLAYER' | 'BANKER' | 'TIE';
 
@@ -9,23 +10,33 @@ export class Round {
   private readonly winner: WinnerState;
   private readonly timestamp: number;
 
-  private constructor(id: string, playerSum: RoundSum, bankerSum: RoundSum, timestamp?: number) {
-    if (!id || id.trim() === '') throw new Error("ID da rodada não pode ser vazio.");
+  private constructor(
+    id: string,
+    playerSum: RoundSum,
+    bankerSum: RoundSum,
+    timestamp?: number
+  ) {
+    if (!id || id.trim() === '') throw new InvalidEntityIdError();
     this.id = id;
     this.playerSum = playerSum;
     this.bankerSum = bankerSum;
-    this.timestamp = timestamp || Date.now();
+    // nullish coalescing: 0 é timestamp válido (epoch)
+    this.timestamp = timestamp ?? Date.now();
 
     const pVal = playerSum.getValue();
     const bVal = bankerSum.getValue();
-    
-    // Auto-resovle o vencedor baseado puramente na soma ágil (2 a 12)
+
     if (pVal > bVal) this.winner = 'PLAYER';
     else if (bVal > pVal) this.winner = 'BANKER';
     else this.winner = 'TIE';
   }
 
-  public static create(id: string, playerSum: RoundSum, bankerSum: RoundSum, timestamp?: number): Round {
+  public static create(
+    id: string,
+    playerSum: RoundSum,
+    bankerSum: RoundSum,
+    timestamp?: number
+  ): Round {
     return new Round(id, playerSum, bankerSum, timestamp);
   }
 
