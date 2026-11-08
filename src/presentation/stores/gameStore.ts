@@ -2,7 +2,7 @@ import { writable } from 'svelte/store';
 import { RingBuffer } from '../../infrastructure/memory/RingBuffer';
 import { Round } from '../../core/entities/Round';
 import { IRoundRepository, IConfigRepository } from '../../application/ports/IRepository';
-import { LocalStorageRoundRepository } from '../../infrastructure/database/LocalStorageRoundRepository';
+import { IndexedDBRoundRepository } from '../../infrastructure/database/IndexedDBRoundRepository';
 import { LocalStorageConfigRepository } from '../../infrastructure/database/LocalStorageConfigRepository';
 
 const MAX_ROUNDS_IN_MEMORY = 1000;
@@ -111,6 +111,6 @@ export function createGameStore(deps: GameStoreDeps) {
 
 /** Singleton para todos os componentes importarem. */
 export const gameStore = createGameStore({
-  roundRepo: new LocalStorageRoundRepository(MAX_ROUNDS_IN_MEMORY),
+  roundRepo: new IndexedDBRoundRepository(MAX_ROUNDS_IN_MEMORY),
   configRepo: new LocalStorageConfigRepository()
 });

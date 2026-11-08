@@ -1,19 +1,26 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { BacBoOrchestrator, type AnalysisPayload } from '../../application/BacBoOrchestrator';
+  import { PaperCampaignUseCase } from '../../application/paper-trading/PaperCampaignUseCase';
   import { gameStore } from '../stores/gameStore';
+  import type { Round, WinnerState } from '../../core/entities/Round';
   import InputPad from '../components/InputPad.svelte';
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
+  import PaperTrading from '../components/PaperTrading.svelte';
 
   const orchestrator = new BacBoOrchestrator();
+  const campaign = new PaperCampaignUseCase(1000);
   let lastAnalysis: AnalysisPayload | null = null;
+
+  let paperBalance = campaign.getBalance();
+  let paperActiveBet = campaign.getActiveBet();
 
   $: isWarmedUp = $gameStore.isWarmedUp;
   $: sampleSize = $gameStore.rounds.length;
   $: lastError = $gameStore.lastError;
+  $: tiePayout = lastAnalysis?.tie?.payoutOdds ?? 4;
 
-  // Limpa análise ao sair de live (reset/undo abaixo do gate)
   $: if (!isWarmedUp) lastAnalysis = null;
 
   onMount(async () => {
@@ -23,19 +30,42 @@
     }
   });
 
-  // Fallback: após ativar warmup, gera análise inicial
   $: if (isWarmedUp && $gameStore.rounds.length > 0 && !lastAnalysis) {
     lastAnalysis = orchestrator.analyze($gameStore.rounds);
   }
 
-  function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload }>) {
+  function refreshPaperState() {
+    paperBalance = campaign.getBalance();
+    paperActiveBet = campaign.getActiveBet();
+  }
+
+  function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload; round?: Round }>) {
     lastAnalysis = event.detail.analysis;
+    if (event.detail.round) {
+      campaign.reconcileRound(event.detail.round.getWinner());
+      refreshPaperState();
+    }
+  }
+
+  function handlePlaceBet(target: WinnerState) {
+    const odds =
+      target === 'PLAYER' ? 1.0 :
+      target === 'BANKER' ? 0.95 :
+      tiePayout;
+    campaign.placeBet(target, 10, odds);
+    refreshPaperState();
+  }
+
+  function handlePaperReset() {
+    campaign.reset(1000);
+    refreshPaperState();
   }
 
   function forceReset() {
     if (confirm('Deseja realmente zerar a memória estocástica da mesa?')) {
       gameStore.clear();
       lastAnalysis = null;
+      handlePaperReset();
     }
   }
 </script>
@@ -80,7 +110,6 @@
           </div>
 
           <div class="telemetry-grid">
-            <!-- CARD 1: FORÇA TÉRMICA + Z-SCORE -->
             <div class="telemetry-card">
               <span class="t-label">Momentum (Δ / Z-Score)</span>
               {#if lastAnalysis?.momentum && lastAnalysis.momentum.dominant !== 'NEUTRAL'}
@@ -94,7 +123,6 @@
               {/if}
             </div>
 
-            <!-- CARD 2: EXAUSTÃO & PING-PONG -->
             <div class="telemetry-card">
               <span class="t-label">Exaustão & Entropia</span>
               {#if lastAnalysis?.streak && lastAnalysis.streak.dominant !== 'NONE'}
@@ -108,7 +136,6 @@
               {/if}
             </div>
 
-            <!-- CARD 3: POISSON DE EMPATES -->
             <div class="telemetry-card full-width">
               <span class="t-label">Pressão de Empate (Distribuição de Poisson)</span>
               {#if lastAnalysis?.tie}
@@ -138,7 +165,6 @@
             </div>
           </div>
 
-          <!-- VEREDITO TÁTICO EXECUTIVO -->
           <div class="signal-decision">
             {#if lastAnalysis}
               <div class="alert {
@@ -155,6 +181,14 @@
             {/if}
           </div>
         </div>
+
+        <PaperTrading
+          balance={paperBalance}
+          activeBet={paperActiveBet}
+          {tiePayout}
+          onPlaceBet={handlePlaceBet}
+          onReset={handlePaperReset}
+        />
       </section>
       <section class="roadmap-section"><Roadmap /></section>
     </div>
@@ -180,8 +214,10 @@
   .signals-panel-enterprise { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 12px; margin-top: 12px; }
   .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .panel-header h3 { margin: 0; font-size: 10px; font-weight: 800; color: #a1a1aa; letter-spacing: 0.5px; }
-  .pulse-indicator { width: 8px; height: 8px; border-radius: 50%; background: #3f3f46; } .pulse-indicator.active { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
-  .telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; } .full-width { grid-column: 1 / -1; }
+  .pulse-indicator { width: 8px; height: 8px; border-radius: 50%; background: #3f3f46; }
+  .pulse-indicator.active { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .full-width { grid-column: 1 / -1; }
   .telemetry-card { background: #09090b; border: 1px solid #27272a; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
   .t-label { font-size: 9px; color: #71717a; text-transform: uppercase; font-weight: 700; }
   .t-value { font-size: 12px; font-family: monospace; }

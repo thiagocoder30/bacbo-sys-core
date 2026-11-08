@@ -26,7 +26,7 @@
       const round = Round.create(`r_${now}`, RoundSum.create(pSum), RoundSum.create(bSum), now);
       const updatedRounds = gameStore.addRound(round);
       const analysis = orchestrator.analyze(updatedRounds);
-      dispatch('roundProcessed', { analysis });
+      dispatch('roundProcessed', { analysis, round });
       errorMsg = null;
     } catch (e: unknown) {
       errorMsg = e instanceof Error ? e.message : 'Erro ao processar rodada.';
