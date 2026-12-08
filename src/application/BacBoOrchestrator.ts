@@ -101,10 +101,11 @@ export class BacBoOrchestrator {
   }
 
   private computeTrendConfluence(momentum: MomentumSignal, streak: StreakSignal | null): number {
-    const zPart = Math.min(40, Math.max(0, ((momentum.zScore - 1.5) / 1.5) * 40));
+    // Escala calibrada para SE exato da EWMA (zScore 1.85 -> ~65, 2.05 -> ~75, 2.25 -> ~85)
+    const zPart = Math.min(45, Math.max(0, ((momentum.zScore - 1.45) / 1.05) * 45));
     const markovPart = streak
-      ? Math.min(30, Math.max(0, ((streak.repeatRate - 0.35) / 0.45) * 30))
-      : 15;
+      ? Math.min(25, Math.max(0, ((streak.repeatRate - 0.30) / 0.45) * 25))
+      : 12;
     const flowPart = momentum.flowConfirmed ? 15 : 0;
     const stabilityPart = streak && !streak.isChoppy && !streak.isExhausted ? 15 : 0;
     return this.clampScore(zPart + markovPart + flowPart + stabilityPart);
@@ -122,8 +123,70 @@ export class BacBoOrchestrator {
   private computeDoubleBlockConfluence(streak: StreakSignal, momentum: MomentumSignal | null): number {
     const structurePart = 50;
     const flowPart = streak.consecutiveCount === 1 ? 25 : 0;
-    const balancePart = momentum && momentum.zScore < 2.2 ? 25 : 15;
+    const balancePart = momentum && momentum.zScore < 1.9 ? 25 : 10;
     return this.clampScore(structurePart + flowPart + balancePart);
+  }
+
+  private evaluateThermalTrend(
+    profile: RiskProfile,
+    minScore: number,
+    momentum: MomentumSignal,
+    streak: StreakSignal | null
+  ): { verdict: TacticalVerdict; confluenceScore: number; strategyTag: string } | null {
+    if (streak && streak.dominant === momentum.dominant && streak.isExhausted) {
+      if (profile === 'AGGRESSIVE') {
+        const counterTarget: 'PLAYER' | 'BANKER' = streak.dominant === 'PLAYER' ? 'BANKER' : 'PLAYER';
+        const tailScore = this.clampScore(55 + Math.min(25, (streak.consecutiveCount - 5) * 8));
+        if (tailScore >= minScore) {
+          return {
+            confluenceScore: tailScore,
+            strategyTag: 'QUEBRA CAUDA',
+            verdict: {
+              status: counterTarget === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
+              headline: `🎯 QUEBRA DE CAUDA: ENTRAR ${counterTarget} (${tailScore}/100)`,
+              subtext: `Cauda extrema de ${streak.consecutiveCount}x ${streak.dominant}. Buscando reversão.`
+            }
+          };
+        }
+      }
+
+      return {
+        confluenceScore: 38,
+        strategyTag: 'EXAUSTÃO',
+        verdict: {
+          status: 'BLOCKED_STREAK',
+          headline: `⛔ BLOQUEIO: EXAUSTÃO EM ${streak.dominant} (${streak.consecutiveCount}x)`,
+          subtext: `Cauda longa (${streak.consecutiveCount}x seguidas). Aguarde quebra antes de entrar.`
+        }
+      };
+    }
+
+    if (!momentum.flowConfirmed || (streak && streak.repeatRate < 0.5)) {
+      return {
+        confluenceScore: 48,
+        strategyTag: 'AGUARDANDO FLUXO',
+        verdict: {
+          status: 'BLOCKED_FLOW',
+          headline: `⏸️ AGUARDANDO CONFIRMAÇÃO DE FLUXO`,
+          subtext: `${momentum.dominant} domina (EWMA ${momentum.ewmaDelta.toFixed(2)}), mas última rodada foi contrária.`
+        }
+      };
+    }
+
+    const score = this.computeTrendConfluence(momentum, streak);
+    if (score >= minScore) {
+      return {
+        confluenceScore: score,
+        strategyTag: 'SURF TENDÊNCIA',
+        verdict: {
+          status: momentum.dominant === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
+          headline: `⚡ SNIPER: ENTRAR ${momentum.dominant} (${score}/100)`,
+          subtext: `EWMA ${momentum.ewmaDelta.toFixed(2)} | Z-Score ${momentum.zScore.toFixed(2)}σ | Perfil ${profile}`
+        }
+      };
+    }
+
+    return null;
   }
 
   private computeVerdict(
@@ -159,6 +222,11 @@ export class BacBoOrchestrator {
     }
 
     const minScore = PROFILE_MIN_CONFLUENCE[profile];
+    const hasThermalSignal =
+      momentum !== null &&
+      momentum.ewmaDelta >= 1.8 &&
+      momentum.zScore >= 1.85 &&
+      momentum.dominant !== 'NEUTRAL';
 
     // 1. Regime PING-PONG (CHOP confirmado por teste binomial)
     if (streak && streak.isChoppy && streak.dominant !== 'NONE') {
@@ -189,7 +257,13 @@ export class BacBoOrchestrator {
       }
     }
 
-    // 2. Regime BLOCO 2x2 (PP-BB-PP-B -> 2ª perna do par)
+    // 2. Tendência Térmica tem prioridade sobre Bloco 2x2 quando EWMA + Z-Score estão ativos
+    if (hasThermalSignal && momentum) {
+      const trendEval = this.evaluateThermalTrend(profile, minScore, momentum, streak);
+      if (trendEval) return trendEval;
+    }
+
+    // 3. Regime BLOCO 2x2 (PP-BB-PP-B -> 2ª perna do par em mesa equilibrada)
     if (streak && streak.isDoubleBlock && streak.doubleBlockTarget && profile !== 'CONSERVATIVE') {
       const score = this.computeDoubleBlockConfluence(streak, momentum);
       if (score >= minScore) {
@@ -206,78 +280,26 @@ export class BacBoOrchestrator {
       }
     }
 
-    // 3. Regime TENDÊNCIA TÉRMICA (EWMA + Z-Score)
-    if (momentum && momentum.ewmaDelta >= 1.8 && momentum.zScore >= 1.85 && momentum.dominant !== 'NEUTRAL') {
-      if (streak && streak.dominant === momentum.dominant && streak.isExhausted) {
-        if (profile === 'AGGRESSIVE') {
-          const counterTarget: 'PLAYER' | 'BANKER' = streak.dominant === 'PLAYER' ? 'BANKER' : 'PLAYER';
-          const tailScore = this.clampScore(55 + Math.min(25, (streak.consecutiveCount - 5) * 8));
-          if (tailScore >= minScore) {
-            return {
-              confluenceScore: tailScore,
-              strategyTag: 'QUEBRA CAUDA',
-              verdict: {
-                status: counterTarget === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
-                headline: `🎯 QUEBRA DE CAUDA: ENTRAR ${counterTarget} (${tailScore}/100)`,
-                subtext: `Cauda extrema de ${streak.consecutiveCount}x ${streak.dominant}. Buscando reversão.`
-              }
-            };
-          }
-        }
-
-        return {
-          confluenceScore: 38,
-          strategyTag: 'EXAUSTÃO',
-          verdict: {
-            status: 'BLOCKED_STREAK',
-            headline: `⛔ BLOQUEIO: EXAUSTÃO EM ${streak.dominant} (${streak.consecutiveCount}x)`,
-            subtext: `Cauda longa (${streak.consecutiveCount}x seguidas). Aguarde quebra antes de entrar.`
-          }
-        };
-      }
-
-      if (!momentum.flowConfirmed) {
-        return {
-          confluenceScore: 48,
-          strategyTag: 'AGUARDANDO FLUXO',
-          verdict: {
-            status: 'BLOCKED_FLOW',
-            headline: `⏸️ AGUARDANDO CONFIRMAÇÃO DE FLUXO`,
-            subtext: `${momentum.dominant} domina (EWMA ${momentum.ewmaDelta.toFixed(2)}), mas última rodada foi contrária.`
-          }
-        };
-      }
-
-      const score = this.computeTrendConfluence(momentum, streak);
-      if (score >= minScore) {
-        return {
-          confluenceScore: score,
-          strategyTag: 'SURF TENDÊNCIA',
-          verdict: {
-            status: momentum.dominant === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
-            headline: `⚡ SNIPER: ENTRAR ${momentum.dominant} (${score}/100)`,
-            subtext: `EWMA ${momentum.ewmaDelta.toFixed(2)} | Z-Score ${momentum.zScore.toFixed(2)}σ | Perfil ${profile}`
-          }
-        };
-      }
-    }
-
-    // 4. Pressão de Empate (Poisson) — Ativo no perfil Agressivo ou radar secundário
+    // 4. Pressão de Empate (Poisson) — Apenas em secas extremas (26+ rds global ou 220+ rds Elite) no perfil Agressivo
     if (tie && tie.isActionable && profile === 'AGGRESSIVE') {
-      const tieScore = this.clampScore(Math.max(tie.globalPoissonConfidence * 80, tie.poissonConfidence * 78));
-      if (tieScore >= minScore) {
-        const reason = tie.globalTieDelay >= 18
-          ? `Seca global de ${tie.globalTieDelay} rds (${(tie.globalPoissonConfidence * 100).toFixed(1)}%) — micro-stake`
-          : `Atraso Elite 25:1/88:1 de ${tie.roundsSinceLast} rds — micro-stake`;
-        return {
-          confluenceScore: tieScore,
-          strategyTag: 'PRESSÃO TIE',
-          verdict: {
-            status: 'ENTER_TIE',
-            headline: `🎯 RADAR TIE: EMPATE (${tieScore}/100)`,
-            subtext: reason
-          }
-        };
+      const extremeGlobalDrought = tie.globalTieDelay >= 26;
+      const extremeEliteDrought = tie.roundsSinceLast >= 220;
+      if (extremeGlobalDrought || extremeEliteDrought) {
+        const tieScore = this.clampScore(Math.max(tie.globalPoissonConfidence * 78, tie.poissonConfidence * 76));
+        if (tieScore >= minScore) {
+          const reason = extremeGlobalDrought
+            ? `Seca extrema global de ${tie.globalTieDelay} rds (${(tie.globalPoissonConfidence * 100).toFixed(1)}%) — micro-stake`
+            : `Seca extrema Elite 25:1/88:1 de ${tie.roundsSinceLast} rds — micro-stake`;
+          return {
+            confluenceScore: tieScore,
+            strategyTag: 'PRESSÃO TIE',
+            verdict: {
+              status: 'ENTER_TIE',
+              headline: `🎯 RADAR TIE: EMPATE (${tieScore}/100)`,
+              subtext: reason
+            }
+          };
+        }
       }
     }
 
