@@ -7,7 +7,8 @@ import {
   SessionMetrics,
   SessionSnapshot,
   SessionStatus,
-  SettledBet
+  SettledBet,
+  TableVariant
 } from '../../core/entities/Session';
 import { AnalysisPayload } from '../BacBoOrchestrator';
 
@@ -25,6 +26,15 @@ function generateBetId(): string {
   return `bet_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function resolveMinStake(variant: TableVariant, customValue?: number): number {
+  if (variant === 'BACBO_LIVE') return 2.5;
+  if (variant === 'BACBO_ORIGINAL') return 5.0;
+  const parsed = Number(customValue);
+  return Number.isFinite(parsed) && parsed >= 0.5
+    ? Math.round(parsed * 100) / 100
+    : DEFAULT_SESSION_CONFIG.minStake;
+}
+
 function sanitizeConfig(input?: number | Partial<SessionConfig>): SessionConfig {
   if (typeof input === 'number') {
     return {
@@ -33,11 +43,21 @@ function sanitizeConfig(input?: number | Partial<SessionConfig>): SessionConfig 
     };
   }
   const merged = { ...DEFAULT_SESSION_CONFIG, ...(input ?? {}) };
+  const variant: TableVariant =
+    merged.tableVariant === 'BACBO_LIVE' ||
+    merged.tableVariant === 'BACBO_ORIGINAL' ||
+    merged.tableVariant === 'CUSTOM'
+      ? merged.tableVariant
+      : 'BACBO_LIVE';
+  const minStake = resolveMinStake(variant, merged.minStake);
+
   return {
     initialBankroll: Math.max(10, Number(merged.initialBankroll) || DEFAULT_SESSION_CONFIG.initialBankroll),
+    tableVariant: variant,
+    minStake,
     stakeMode: merged.stakeMode,
     baseStakePct: Math.min(50, Math.max(0.25, Number(merged.baseStakePct) || DEFAULT_SESSION_CONFIG.baseStakePct)),
-    fixedAmount: Math.max(1, Number(merged.fixedAmount) || DEFAULT_SESSION_CONFIG.fixedAmount),
+    fixedAmount: Math.max(minStake, Number(merged.fixedAmount) || DEFAULT_SESSION_CONFIG.fixedAmount),
     kellyFraction: Math.min(1, Math.max(0.05, Number(merged.kellyFraction) || DEFAULT_SESSION_CONFIG.kellyFraction)),
     stopLossPct: Math.min(100, Math.max(1, Number(merged.stopLossPct) || DEFAULT_SESSION_CONFIG.stopLossPct)),
     takeProfitPct: Math.min(1000, Math.max(1, Number(merged.takeProfitPct) || DEFAULT_SESSION_CONFIG.takeProfitPct))
@@ -119,10 +139,11 @@ export class PaperCampaignUseCase {
   }
 
   /**
-   * Calcula a stake recomendada escalada pelo Score de Confluência (0-100).
+   * Calcula a stake recomendada respeitando o piso mínimo da mesa (R$ 2,50 Ao Vivo / R$ 5,00 Original).
    */
   public calculateRecommendedStake(analysis: AnalysisPayload | null): number {
-    if (this.balance <= 0) return 0;
+    const minStake = this.config.minStake;
+    if (this.balance < minStake - 1e-6) return 0;
 
     let rawStake = 0;
     const mode = this.config.stakeMode;
@@ -150,7 +171,7 @@ export class PaperCampaignUseCase {
     }
 
     const rounded = Math.round(rawStake * 100) / 100;
-    const withFloor = Math.max(1, rounded);
+    const withFloor = Math.max(minStake, rounded);
     return Math.min(this.balance, withFloor);
   }
 
@@ -161,19 +182,21 @@ export class PaperCampaignUseCase {
     signalSource: string = 'MANUAL'
   ): boolean {
     if (this.status !== 'ACTIVE') return false;
-    if (amount <= 0 || amount > this.balance + 1e-6) return false;
+    const cleanAmount = Math.round(amount * 100) / 100;
+    if (cleanAmount < this.config.minStake - 1e-6) return false;
+    if (cleanAmount > this.balance + 1e-6) return false;
     if (this.activeBet !== null) return false;
 
-    const cleanAmount = Math.min(this.balance, Math.round(amount * 100) / 100);
+    const finalAmount = Math.min(this.balance, cleanAmount);
     const resolvedOdds =
       target === 'TIE'
         ? (payoutOdds ?? 4)
         : (payoutOdds ?? 1.0);
 
-    this.balance = Math.round((this.balance - cleanAmount) * 100) / 100;
+    this.balance = Math.round((this.balance - finalAmount) * 100) / 100;
     this.activeBet = {
       target,
-      amount: cleanAmount,
+      amount: finalAmount,
       payoutOdds: resolvedOdds,
       signalSource
     };

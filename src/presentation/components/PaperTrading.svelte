@@ -7,7 +7,8 @@
     SessionMetrics,
     SessionStatus,
     SettledBet,
-    StakeMode
+    StakeMode,
+    TableVariant
   } from '../../core/entities/Session';
 
   export let status: SessionStatus;
@@ -26,8 +27,9 @@
   let showModal = false;
   let customStake: number | null = null;
 
-  // Campos de configuração no modal
   let editBankroll = config.initialBankroll;
+  let editTableVariant: TableVariant = config.tableVariant;
+  let editMinStake = config.minStake;
   let editStakeMode: StakeMode = config.stakeMode;
   let editBasePct = config.baseStakePct;
   let editFixedAmt = config.fixedAmount;
@@ -35,13 +37,23 @@
   let editStopLoss = config.stopLossPct;
   let editTakeProfit = config.takeProfitPct;
 
-  $: effectiveStake = Math.min(balance, Math.max(1, customStake ?? recommendedStake));
-  $: if (recommendedStake && customStake === null) {
-    effectiveStake = Math.min(balance, Math.max(1, recommendedStake));
+  $: minStake = config.minStake ?? 2.5;
+  $: canBet = status === 'ACTIVE' && balance >= minStake - 1e-6;
+  $: effectiveStake = canBet
+    ? Math.min(balance, Math.max(minStake, customStake ?? recommendedStake))
+    : 0;
+  $: if (recommendedStake && customStake === null && canBet) {
+    effectiveStake = Math.min(balance, Math.max(minStake, recommendedStake));
+  }
+
+  function formatCompactMoney(val: number): string {
+    return val % 1 === 0 ? val.toFixed(0) : val.toFixed(2);
   }
 
   function openConfigModal() {
     editBankroll = config.initialBankroll;
+    editTableVariant = config.tableVariant ?? 'BACBO_LIVE';
+    editMinStake = config.minStake ?? 2.5;
     editStakeMode = config.stakeMode;
     editBasePct = config.baseStakePct;
     editFixedAmt = config.fixedAmount;
@@ -51,10 +63,18 @@
     showModal = true;
   }
 
-  function stepStake(delta: number) {
+  function handleVariantChange() {
+    if (editTableVariant === 'BACBO_LIVE') editMinStake = 2.5;
+    else if (editTableVariant === 'BACBO_ORIGINAL') editMinStake = 5.0;
+    if (editFixedAmt < editMinStake) editFixedAmt = editMinStake;
+  }
+
+  function stepStake(direction: -1 | 1) {
     const base = customStake ?? recommendedStake;
-    const next = Math.round(Math.max(1, Math.min(balance, base + delta)) * 100) / 100;
-    customStake = next;
+    const rawNext = base + direction * minStake;
+    const snapped = Math.round((rawNext / minStake)) * minStake;
+    const clamped = Math.round(Math.max(minStake, Math.min(balance, snapped)) * 100) / 100;
+    customStake = clamped;
   }
 
   function resetStakeToSuggested() {
@@ -62,6 +82,7 @@
   }
 
   function executeBet(target: WinnerState) {
+    if (!canBet) return;
     const source =
       (signalStatus === 'ENTER_PLAYER' && target === 'PLAYER') ||
       (signalStatus === 'ENTER_BANKER' && target === 'BANKER') ||
@@ -74,11 +95,18 @@
   }
 
   function applyNewSession() {
+    const resolvedMin =
+      editTableVariant === 'BACBO_LIVE'
+        ? 2.5
+        : (editTableVariant === 'BACBO_ORIGINAL' ? 5.0 : Math.max(0.5, Number(editMinStake) || 2.5));
+
     onStartNewSession({
-      initialBankroll: Number(editBankroll) || 1000,
+      initialBankroll: Number(editBankroll) || 100,
+      tableVariant: editTableVariant,
+      minStake: resolvedMin,
       stakeMode: editStakeMode,
       baseStakePct: Number(editBasePct) || 2,
-      fixedAmount: Number(editFixedAmt) || 20,
+      fixedAmount: Math.max(resolvedMin, Number(editFixedAmt) || resolvedMin),
       kellyFraction: Number(editKelly) || 0.25,
       stopLossPct: Number(editStopLoss) || 15,
       takeProfitPct: Number(editTakeProfit) || 25
@@ -103,12 +131,12 @@
     </div>
 
     <div class="stake-control">
-      <button class="step-btn" on:click={() => stepStake(-5)} disabled={status !== 'ACTIVE' || activeBet !== null}>-</button>
-      <button class="stake-pill" title="Toque para voltar à stake sugerida" on:click={resetStakeToSuggested}>
-        <span class="m-lbl">{customStake !== null ? 'MANUAL' : 'STAKE'}</span>
-        <strong>R$ {effectiveStake.toFixed(0)}</strong>
+      <button class="step-btn" on:click={() => stepStake(-1)} disabled={!canBet || activeBet !== null}>-</button>
+      <button class="stake-pill" title="Toque para voltar à stake sugerida (Mín. R$ {minStake.toFixed(2)})" on:click={resetStakeToSuggested}>
+        <span class="m-lbl">{customStake !== null ? 'MANUAL' : `MÍN ${formatCompactMoney(minStake)}`}</span>
+        <strong>R$ {formatCompactMoney(effectiveStake)}</strong>
       </button>
-      <button class="step-btn" on:click={() => stepStake(5)} disabled={status !== 'ACTIVE' || activeBet !== null}>+</button>
+      <button class="step-btn" on:click={() => stepStake(1)} disabled={!canBet || activeBet !== null}>+</button>
     </div>
 
     <div class="bankroll-actions">
@@ -136,7 +164,7 @@
     <div class="bet-exec-row">
       <button
         class="bet-btn player {signalStatus === 'ENTER_PLAYER' ? 'signal-glow-p' : ''}"
-        disabled={balance < 1}
+        disabled={!canBet}
         on:click={() => executeBet('PLAYER')}
       >
         <span>APOSTAR PLAYER</span>
@@ -145,7 +173,7 @@
 
       <button
         class="bet-btn tie {signalStatus === 'ENTER_TIE' ? 'signal-glow-t' : ''}"
-        disabled={balance < 1}
+        disabled={!canBet}
         on:click={() => executeBet('TIE')}
       >
         <span>TIE</span>
@@ -154,7 +182,7 @@
 
       <button
         class="bet-btn banker {signalStatus === 'ENTER_BANKER' ? 'signal-glow-b' : ''}"
-        disabled={balance < 1}
+        disabled={!canBet}
         on:click={() => executeBet('BANKER')}
       >
         <span>APOSTAR BANKER</span>
@@ -183,6 +211,27 @@
 
       <div class="cfg-grid">
         <label>
+          <span>Mesa / Stake Mínima</span>
+          <select bind:value={editTableVariant} on:change={handleVariantChange}>
+            <option value="BACBO_LIVE">BacBo Ao Vivo (R$ 2,50)</option>
+            <option value="BACBO_ORIGINAL">BacBo Original (R$ 5,00)</option>
+            <option value="CUSTOM">Personalizado</option>
+          </select>
+        </label>
+
+        {#if editTableVariant === 'CUSTOM'}
+          <label>
+            <span>Stake Mínima (R$)</span>
+            <input type="number" min="0.5" step="0.5" bind:value={editMinStake} />
+          </label>
+        {:else}
+          <label>
+            <span>Piso da Mesa (R$)</span>
+            <input type="text" value="R$ {editMinStake.toFixed(2)}" disabled />
+          </label>
+        {/if}
+
+        <label>
           <span>Banca Inicial (R$)</span>
           <input type="number" min="10" step="10" bind:value={editBankroll} />
         </label>
@@ -209,7 +258,7 @@
         {:else}
           <label>
             <span>Valor Fixo (R$)</span>
-            <input type="number" min="1" step="1" bind:value={editFixedAmt} />
+            <input type="number" min={editMinStake} step="0.5" bind:value={editFixedAmt} />
           </label>
         {/if}
 
@@ -473,6 +522,10 @@
     padding: 6px 8px;
     font-size: 12px;
     font-family: monospace;
+  }
+  .cfg-grid input:disabled {
+    opacity: 0.7;
+    color: #fbbf24;
   }
   .apply-btn {
     width: 100%;
