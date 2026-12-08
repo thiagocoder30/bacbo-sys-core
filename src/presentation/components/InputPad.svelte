@@ -16,6 +16,13 @@
 
   $: hasRounds = $gameStore.rounds.length > 0;
 
+  function createRoundId(now: number): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `r_${crypto.randomUUID()}`;
+    }
+    return `r_${now}_${Math.random().toString(36).slice(2, 9)}`;
+  }
+
   function submitRound() {
     if (pSum === null || bSum === null) return;
     const now = Date.now();
@@ -23,7 +30,7 @@
     lastSubmitTime = now;
 
     try {
-      const round = Round.create(`r_${now}`, RoundSum.create(pSum), RoundSum.create(bSum), now);
+      const round = Round.create(createRoundId(now), RoundSum.create(pSum), RoundSum.create(bSum), now);
       const updatedRounds = gameStore.addRound(round);
       const analysis = orchestrator.analyze(updatedRounds);
       dispatch('roundProcessed', { analysis, round });

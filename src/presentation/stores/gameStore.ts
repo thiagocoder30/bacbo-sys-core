@@ -50,7 +50,14 @@ export function createGameStore(deps: GameStoreDeps) {
     },
 
     undoLastRound: (): Round[] => {
-      buffer.pop();
+      const removed = buffer.pop();
+      if (removed) {
+        void deps.roundRepo.deleteById(removed.getId()).then(r => {
+          if (r.isFailure()) {
+            update(s => ({ ...s, lastError: `Persistência (undo): ${r.error.message}` }));
+          }
+        });
+      }
       const current = buffer.toArray();
       update(state => {
         const stillWarmed = state.isWarmedUp && current.length >= MIN_SAMPLE_SIZE;

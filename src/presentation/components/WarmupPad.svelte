@@ -10,12 +10,19 @@
 
   $: warmupRounds = $gameStore.rounds;
 
+  function createWarmupId(now: number): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `w_${crypto.randomUUID()}`;
+    }
+    return `w_${now}_${Math.random().toString(36).slice(2, 9)}`;
+  }
+
   function addWarmupRound() {
     if (pSum === null || bSum === null) return;
     try {
       const now = Date.now();
       gameStore.addRound(
-        Round.create(`w_${now}`, RoundSum.create(pSum), RoundSum.create(bSum), now)
+        Round.create(createWarmupId(now), RoundSum.create(pSum), RoundSum.create(bSum), now)
       );
       errorMsg = null;
     } catch (e: unknown) {

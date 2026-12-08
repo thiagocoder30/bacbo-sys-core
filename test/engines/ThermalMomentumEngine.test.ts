@@ -8,12 +8,29 @@ function mk(p: number, b: number, id: string): Round {
 }
 
 describe('ThermalMomentumEngine', () => {
-  it('detecta dominância BANKER em mesa enviesada', () => {
+  it('detecta dominância BANKER em mesa enviesada e dispara sinal acionável', () => {
     const rounds: Round[] = [];
-    for (let i = 0; i < 10; i++) rounds.push(mk(6, 8, `r${i}`));
+    for (let i = 0; i < 10; i++) rounds.push(mk(5, 8, `r${i}`));
     const r = ThermalMomentumEngine.analyze(rounds);
     expect(r.isSuccess()).toBe(true);
-    if (r.isSuccess()) expect(r.value.dominant).toBe('BANKER');
+    if (r.isSuccess()) {
+      expect(r.value.dominant).toBe('BANKER');
+      expect(r.value.ewmaDelta).toBeCloseTo(3.0, 4);
+      expect(r.value.zScore).toBeCloseTo(3.0 / 1.20425, 2);
+      expect(r.value.isActionable).toBe(true);
+    }
+  });
+
+  it('não infla zScore usando erro padrão de média simples', () => {
+    const rounds: Round[] = [];
+    for (let i = 0; i < 10; i++) rounds.push(mk(8, 6, `r${i}`));
+    const r = ThermalMomentumEngine.analyze(rounds);
+    expect(r.isSuccess()).toBe(true);
+    if (r.isSuccess()) {
+      // Com SE exato da EWMA (~1.204), diff=2 -> zScore ~ 1.66 (< 1.85)
+      expect(r.value.zScore).toBeLessThan(1.85);
+      expect(r.value.isActionable).toBe(false);
+    }
   });
 
   it('falha com zero rounds', () => {

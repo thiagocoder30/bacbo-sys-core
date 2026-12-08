@@ -7,20 +7,23 @@ export interface StreakSignal {
   dominant: WinnerState | 'NONE';
   consecutiveCount: number;
   exhaustionRisk: number;
+  isExhausted: boolean;
   chopRate: number;
   isChoppy: boolean;
   regime: TableRegime;
 }
 
 export class TrendStreakEngine {
-  /** 12 não-empates → 11 transições. */
+  /** 12 não-empates -> 11 transições. */
   private static readonly CHOP_WINDOW = 12;
   /** Mínimo de transições para poder estatístico. */
   private static readonly MIN_TRANSITIONS = 10;
   /** Nível de significância one-sided (H0: alternância = moeda justa). */
   private static readonly CHOP_ALPHA = 0.05;
+  /** Só veta tendência por exaustão em caudas longas (6+ vitórias seguidas). */
+  private static readonly EXHAUSTION_MIN_STREAK = 6;
 
-  /** P(X ≥ k) com X ~ Binomial(n, p). */
+  /** P(X >= k) com X ~ Binomial(n, p). */
   private static binomialTail(n: number, k: number, p: number = 0.5): number {
     let sum = 0;
     for (let i = k; i <= n; i++) {
@@ -45,6 +48,7 @@ export class TrendStreakEngine {
         dominant: 'NONE',
         consecutiveCount: 0,
         exhaustionRisk: 0,
+        isExhausted: false,
         chopRate: 0,
         isChoppy: false,
         regime: 'NEUTRAL'
@@ -71,12 +75,14 @@ export class TrendStreakEngine {
     const isChoppy = hasEnoughData && pValue < this.CHOP_ALPHA;
 
     const exhaustionRisk = 1 - Math.pow(0.5, count);
+    const isExhausted = count >= this.EXHAUSTION_MIN_STREAK;
     const regime: TableRegime = isChoppy ? 'CHOP' : (count >= 3 ? 'TREND' : 'NEUTRAL');
 
     return success({
       dominant: currentWinner,
       consecutiveCount: count,
       exhaustionRisk,
+      isExhausted,
       chopRate,
       isChoppy,
       regime

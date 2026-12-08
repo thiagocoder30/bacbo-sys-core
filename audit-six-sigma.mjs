@@ -1,7 +1,7 @@
 import fs from 'fs';
 
 console.log('======================================================');
-console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE');
+console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE (v2.1)');
 console.log('======================================================\n');
 
 let issues = 0;
@@ -28,30 +28,37 @@ inspect('./src/infrastructure/memory/RingBuffer.ts', [
   { mustHave: true, pattern: 'pop(', severity: 'PERF', msg: 'Sem pop() O(1).', okMsg: 'pop() O(1) presente.' }
 ]);
 
+inspect('./src/application/ports/IRepository.ts', [
+  { mustHave: true, pattern: 'deleteById(', severity: 'PERSISTENCE', msg: 'IRoundRepository sem deleteById.', okMsg: 'Contrato deleteById presente.' }
+]);
+
 inspect('./src/application/BacBoOrchestrator.ts', [
-  { mustHave: false, pattern: '../presentation/', severity: 'ARCH', msg: 'Application importa Presentation.', okMsg: 'Isolamento de camadas ok.' }
+  { mustHave: false, pattern: '../presentation/', severity: 'ARCH', msg: 'Application importa Presentation.', okMsg: 'Isolamento de camadas ok.' },
+  { mustHave: true, pattern: 'streak.isExhausted', severity: 'ASSERTIVIDADE', msg: 'Exaustão não usa flag calibrada isExhausted.', okMsg: 'Bloqueio de exaustão calibrado (6+).' }
 ]);
 
 inspect('./src/application/paper-trading/PaperCampaignUseCase.ts', [
-  { mustHave: true, pattern: 'this.balance += amount;', severity: 'DOMAIN', msg: 'Push TIE não retorna 100%.', okMsg: 'Push TIE 100% implementado.' },
-  { mustHave: false, pattern: '* 0.9', severity: 'DOMAIN', msg: 'Ainda usa 90% (retention).', okMsg: 'Sem retention 90%.' }
+  { mustHave: true, pattern: 'amount * 0.9', severity: 'DOMAIN', msg: 'Push TIE não retorna 90% oficial Bac Bo.', okMsg: 'Push TIE 90% oficial implementado.' },
+  { mustHave: true, pattern: 'Round.getTiePayoutForSum', severity: 'DOMAIN', msg: 'Payout TIE não usa soma real.', okMsg: 'Payout dinâmico TIE (4:1..88:1) implementado.' }
+]);
+
+inspect('./src/application/engines/ThermalMomentumEngine.ts', [
+  { mustHave: true, pattern: 'ewmaWeightSqSum', severity: 'STAT', msg: 'EWMA sem variância finita exata.', okMsg: 'Erro padrão exato da EWMA finita presente.' }
 ]);
 
 inspect('./src/application/engines/TrendStreakEngine.ts', [
   { mustHave: true, pattern: 'binomialTail', severity: 'ASSERTIVIDADE', msg: 'Chop sem teste binomial.', okMsg: 'Chop binomial presente.' },
-  { mustHave: true, pattern: 'CHOP_WINDOW = 12', severity: 'ASSERTIVIDADE', msg: 'Chop window != 12.', okMsg: 'Chop window = 12.' }
-]);
-
-inspect('./src/application/engines/LongTailTieEngine.ts', [
-  { mustHave: true, pattern: 'eliteTrigger ? this.ELITE_EXPECTED', severity: 'DOMAIN', msg: 'expectedFrequency fixo.', okMsg: 'expectedFrequency por tier.' }
+  { mustHave: true, pattern: 'EXHAUSTION_MIN_STREAK = 6', severity: 'ASSERTIVIDADE', msg: 'Limiar de exaustão != 6.', okMsg: 'Limiar de exaustão = 6.' }
 ]);
 
 inspect('./src/presentation/stores/gameStore.ts', [
   { mustHave: false, pattern: 'localStorage.setItem', severity: 'ARCH', msg: 'gameStore acessa localStorage direto.', okMsg: 'gameStore delega ao repository.' },
-  { mustHave: true, pattern: 'deps.roundRepo', severity: 'ARCH', msg: 'gameStore não usa IRoundRepository.', okMsg: 'gameStore usa IRoundRepository.' },
+  { mustHave: true, pattern: 'deleteById', severity: 'PERSISTENCE', msg: 'undoLastRound não remove do repository.', okMsg: 'undoLastRound sincronizado com deleteById.' },
   { mustHave: true, pattern: 'MIN_SAMPLE_SIZE', severity: 'UX', msg: 'Sem MIN_SAMPLE_SIZE.', okMsg: 'Gate de warmup presente.' }
 ]);
 
 console.log('\n------------------------------------------------------');
 console.log(`📊 TOTAL DE PONTOS DE MELHORIA: ${issues}`);
 console.log('------------------------------------------------------\n');
+
+if (issues > 0) process.exit(1);

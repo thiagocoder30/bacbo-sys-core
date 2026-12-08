@@ -28,6 +28,27 @@ describe('IndexedDBRoundRepository', () => {
     }
   });
 
+  it('deleteById remove item tanto da fila pendente quanto do IndexedDB', async () => {
+    await repo.save(mk(5, 6, 'r1', 1000));
+    await repo.save(mk(6, 5, 'r2', 2000));
+    // Remove r2 ainda na fila pendente (antes do flush)
+    await repo.deleteById('r2');
+
+    const afterPendingDelete = await repo.getLatest(10);
+    expect(afterPendingDelete.isSuccess()).toBe(true);
+    if (afterPendingDelete.isSuccess()) {
+      expect(afterPendingDelete.value.map(r => r.getId())).toEqual(['r1']);
+    }
+
+    // Remove r1 já gravado no IndexedDB
+    await repo.deleteById('r1');
+    const afterDbDelete = await repo.getLatest(10);
+    expect(afterDbDelete.isSuccess()).toBe(true);
+    if (afterDbDelete.isSuccess()) {
+      expect(afterDbDelete.value).toHaveLength(0);
+    }
+  });
+
   it('respeita limit retornando os mais recentes', async () => {
     await repo.save(mk(5, 6, 'r1', 1000));
     await repo.save(mk(6, 5, 'r2', 2000));

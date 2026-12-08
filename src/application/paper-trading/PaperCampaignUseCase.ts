@@ -1,11 +1,9 @@
-import { WinnerState } from '../../core/entities/Round';
-import { TieTier } from '../engines/LongTailTieEngine';
+import { Round, WinnerState } from '../../core/entities/Round';
 
 export interface ActiveBet {
   target: WinnerState;
   amount: number;
   payoutOdds: number;
-  tier?: TieTier;
 }
 
 export class PaperCampaignUseCase {
@@ -17,29 +15,39 @@ export class PaperCampaignUseCase {
   }
 
   /**
-   * @param payoutOdds odds do sinal que originou a aposta.
-   *   PLAYER: 1.0 (1:1)
-   *   BANKER: 0.95 (5% comissão)
-   *   TIE: 25 (elite) ou 4 (global) — vem do LongTailTieEngine
+   * Regra oficial Evolution Bac Bo:
+   * - PLAYER: 1:1 (payoutOdds = 1.0), devolve 90% no TIE
+   * - BANKER: 1:1 (payoutOdds = 1.0, sem comissão), devolve 90% no TIE
+   * - TIE: 4:1 a 88:1 liquidado conforme a soma exata empatada na rodada
    */
-  public placeBet(target: WinnerState, amount: number, payoutOdds: number): boolean {
+  public placeBet(target: WinnerState, amount: number, payoutOdds?: number): boolean {
     if (amount <= 0 || amount > this.balance) return false;
     if (this.activeBet !== null) return false;
+
+    const resolvedOdds =
+      target === 'TIE'
+        ? (payoutOdds ?? 4)
+        : (payoutOdds ?? 1.0);
+
     this.balance -= amount;
-    this.activeBet = { target, amount, payoutOdds };
+    this.activeBet = { target, amount, payoutOdds: resolvedOdds };
     return true;
   }
 
-  public reconcileRound(winner: WinnerState): void {
+  public reconcileRound(round: Round): void {
     if (!this.activeBet) return;
     const { target, amount, payoutOdds } = this.activeBet;
+    const winner = round.getWinner();
 
     if (target === winner) {
-      // Retorna stake + lucro
-      this.balance += amount * (payoutOdds + 1);
+      const effectiveOdds =
+        winner === 'TIE'
+          ? Round.getTiePayoutForSum(round.getPlayerSum().getValue())
+          : payoutOdds;
+      this.balance += amount * (effectiveOdds + 1);
     } else if (winner === 'TIE' && (target === 'PLAYER' || target === 'BANKER')) {
-      // Padrão Evolution Bac Bo: TIE faz push total em Player/Banker
-      this.balance += amount;
+      // Devolução oficial de 90% (taxa de 10%) em Player/Banker no empate
+      this.balance += amount * 0.9;
     }
 
     this.activeBet = null;

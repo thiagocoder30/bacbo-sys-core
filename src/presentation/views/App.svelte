@@ -19,7 +19,6 @@
   $: isWarmedUp = $gameStore.isWarmedUp;
   $: sampleSize = $gameStore.rounds.length;
   $: lastError = $gameStore.lastError;
-  $: tiePayout = lastAnalysis?.tie?.payoutOdds ?? 4;
 
   $: if (!isWarmedUp) lastAnalysis = null;
 
@@ -42,17 +41,13 @@
   function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload; round?: Round }>) {
     lastAnalysis = event.detail.analysis;
     if (event.detail.round) {
-      campaign.reconcileRound(event.detail.round.getWinner());
+      campaign.reconcileRound(event.detail.round);
       refreshPaperState();
     }
   }
 
   function handlePlaceBet(target: WinnerState) {
-    const odds =
-      target === 'PLAYER' ? 1.0 :
-      target === 'BANKER' ? 0.95 :
-      tiePayout;
-    campaign.placeBet(target, 10, odds);
+    campaign.placeBet(target, 10);
     refreshPaperState();
   }
 
@@ -105,20 +100,20 @@
 
         <div class="signals-panel-enterprise">
           <div class="panel-header">
-            <h3>CÉREBROS MATEMÁTICOS (TELEMETRIA O(1))</h3>
+            <h3>CÉREBROS MATEMÁTICOS (TELEMETRIA)</h3>
             <div class="pulse-indicator {lastAnalysis ? 'active' : ''}"></div>
           </div>
 
           <div class="telemetry-grid">
             <div class="telemetry-card">
-              <span class="t-label">Momentum (Δ / Z-Score)</span>
+              <span class="t-label">Momentum (EWMA / Z-Score)</span>
               {#if lastAnalysis?.momentum && lastAnalysis.momentum.dominant !== 'NEUTRAL'}
                 <strong class="t-value {lastAnalysis.momentum.isActionable ? 'highlight-momentum' : 'muted'}">
-                  {lastAnalysis.momentum.dominant} (Δ {lastAnalysis.momentum.delta.toFixed(2)} | {lastAnalysis.momentum.zScore.toFixed(2)}σ)
+                  {lastAnalysis.momentum.dominant} (EWMA {lastAnalysis.momentum.ewmaDelta.toFixed(2)} | {lastAnalysis.momentum.zScore.toFixed(2)}σ)
                 </strong>
                 <small class="t-sub">Fluxo: {lastAnalysis.momentum.flowConfirmed ? 'Confirmado ✓' : 'Contrário ✗'}</small>
               {:else}
-                <span class="t-value muted">Neutro (Δ 0.00)</span>
+                <span class="t-value muted">Neutro (0.00)</span>
                 <small class="t-sub">Equilíbrio térmico</small>
               {/if}
             </div>
@@ -126,12 +121,12 @@
             <div class="telemetry-card">
               <span class="t-label">Exaustão & Entropia</span>
               {#if lastAnalysis?.streak && lastAnalysis.streak.dominant !== 'NONE'}
-                <strong class="t-value {lastAnalysis.streak.exhaustionRisk > 0.8 || lastAnalysis.streak.isChoppy ? 'highlight-risk' : 'muted'}">
-                  {(lastAnalysis.streak.exhaustionRisk * 100).toFixed(0)}% ({lastAnalysis.streak.consecutiveCount}x {lastAnalysis.streak.dominant})
+                <strong class="t-value {lastAnalysis.streak.isExhausted || lastAnalysis.streak.isChoppy ? 'highlight-risk' : 'muted'}">
+                  {lastAnalysis.streak.consecutiveCount}x {lastAnalysis.streak.dominant} {lastAnalysis.streak.isExhausted ? '(EXAUSTÃO)' : ''}
                 </strong>
                 <small class="t-sub">Alternância (Chop): {(lastAnalysis.streak.chopRate * 100).toFixed(0)}%</small>
               {:else}
-                <span class="t-value muted">0% (0x)</span>
+                <span class="t-value muted">0x</span>
                 <small class="t-sub">Sem repetições</small>
               {/if}
             </div>
@@ -175,6 +170,9 @@
               }">
                 <div class="verdict-headline">{lastAnalysis.verdict.headline}</div>
                 <div class="verdict-subtext">{lastAnalysis.verdict.subtext}</div>
+                {#if lastAnalysis.tieAdvisory && lastAnalysis.verdict.status !== 'ENTER_TIE'}
+                  <div class="tie-advisory-note">ℹ️ {lastAnalysis.tieAdvisory}</div>
+                {/if}
               </div>
             {:else}
               <div class="alert neutral-alert">Aguardando calibração...</div>
@@ -185,7 +183,6 @@
         <PaperTrading
           balance={paperBalance}
           activeBet={paperActiveBet}
-          {tiePayout}
           onPlaceBet={handlePlaceBet}
           onReset={handlePaperReset}
         />
@@ -233,6 +230,7 @@
   .alert { padding: 10px; border-radius: 6px; text-align: center; display: flex; flex-direction: column; gap: 3px; }
   .verdict-headline { font-size: 12px; font-weight: 800; letter-spacing: 0.5px; }
   .verdict-subtext { font-size: 10px; opacity: 0.85; font-family: monospace; }
+  .tie-advisory-note { margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(255, 255, 255, 0.15); font-size: 9px; color: #86efac; font-family: monospace; }
   .player-alert { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
   .banker-alert { background: rgba(248, 113, 113, 0.15); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.4); }
   .tie-alert { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.4); }

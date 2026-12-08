@@ -3,7 +3,6 @@
 
   export let balance: number;
   export let activeBet: { target: WinnerState; amount: number; payoutOdds: number } | null;
-  export let tiePayout: number;
   export let onPlaceBet: (target: WinnerState) => void;
   export let onReset: () => void;
 
@@ -12,7 +11,7 @@
 
 <div class="paper-panel">
   <div class="paper-header">
-    <h3>PAPER TRADING</h3>
+    <h3>PAPER TRADING (BAC BO OFICIAL)</h3>
     <button class="reset-paper" on:click={onReset}>↺ RESET</button>
   </div>
 
@@ -25,22 +24,22 @@
     <div class="paper-active">
       <span class="pa-tag {activeBet.target.toLowerCase()}">{activeBet.target}</span>
       <span class="pa-amount">${activeBet.amount.toFixed(2)}</span>
-      <span class="pa-odds">@ {activeBet.payoutOdds}:1</span>
+      <span class="pa-odds">@ {activeBet.target === 'TIE' ? '4:1–88:1' : '1:1'}</span>
     </div>
-    <p class="paper-hint">Aguardando reconciliação no próximo round…</p>
+    <p class="paper-hint">Aguardando reconciliação no próximo round (Push Tie = 90%)…</p>
   {:else}
     <div class="paper-actions">
       <button class="bet-btn player" on:click={() => onPlaceBet('PLAYER')} disabled={balance < STAKE}>
         PLAYER <small>1:1</small>
       </button>
       <button class="bet-btn banker" on:click={() => onPlaceBet('BANKER')} disabled={balance < STAKE}>
-        BANKER <small>0.95:1</small>
+        BANKER <small>1:1</small>
       </button>
       <button class="bet-btn tie" on:click={() => onPlaceBet('TIE')} disabled={balance < STAKE}>
-        TIE <small>{tiePayout}:1</small>
+        TIE <small>4:1–88:1</small>
       </button>
     </div>
-    <p class="paper-hint">Aposta fixa: ${STAKE.toFixed(2)}</p>
+    <p class="paper-hint">Aposta fixa: ${STAKE.toFixed(2)} • Empate devolve 90% em P/B</p>
   {/if}
 </div>
 

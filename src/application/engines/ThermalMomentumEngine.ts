@@ -12,11 +12,11 @@ export interface MomentumSignal {
 
 export class ThermalMomentumEngine {
   private static readonly WINDOW_SIZE = 10;
-  // Desvio padrão teórico da diferença de 2d6 vs 2d6: sqrt(35/6 + 35/6) = 3.41565
-  private static readonly THEORETICAL_DIFF_STD = 3.41565;
+  // Desvio padrão teórico da diferença de 2d6 vs 2d6: sqrt(35/6 + 35/6) = sqrt(35/3)
+  private static readonly THEORETICAL_DIFF_STD = Math.sqrt(35 / 3);
 
   public static analyze(rounds: readonly Round[]): Result<MomentumSignal, Error> {
-    if (rounds.length === 0) return failure(new Error("Sem dados suficientes"));
+    if (rounds.length === 0) return failure(new Error('Sem dados suficientes'));
 
     const window = rounds.slice(-this.WINDOW_SIZE);
     const n = window.length;
@@ -39,8 +39,16 @@ export class ThermalMomentumEngine {
     const delta = Math.abs(rawDiff);
     const ewmaDelta = Math.abs(ewmaDiff);
 
-    // Erro padrão ajustado pelo tamanho da janela atual
-    const standardError = this.THEORETICAL_DIFF_STD / Math.sqrt(n);
+    // Variância exata da EWMA finita de n observações independentes:
+    // Var(EWMA_n) = sigma^2 * [ (1 - alpha)^(2*(n-1)) + alpha^2 * (1 - (1 - alpha)^(2*(n-1))) / (1 - (1 - alpha)^2) ]
+    const decay = 1 - alpha;
+    const decayPow = Math.pow(decay, 2 * (n - 1));
+    const ewmaWeightSqSum =
+      n === 1
+        ? 1
+        : decayPow + (alpha * alpha * (1 - decayPow)) / (1 - decay * decay);
+
+    const standardError = this.THEORETICAL_DIFF_STD * Math.sqrt(ewmaWeightSqSum);
     const zScore = ewmaDelta / standardError;
 
     const dominant: 'PLAYER' | 'BANKER' | 'NEUTRAL' =
@@ -57,7 +65,7 @@ export class ThermalMomentumEngine {
     }
 
     const flowConfirmed = dominant !== 'NEUTRAL' && lastNonTieWinner === dominant;
-    const isActionable = n >= 6 && delta >= 2.0 && zScore >= 1.85 && flowConfirmed;
+    const isActionable = n >= 6 && ewmaDelta >= 1.8 && zScore >= 1.85 && flowConfirmed;
 
     return success({
       dominant,

@@ -44,6 +44,21 @@ export class LocalStorageRoundRepository implements IRoundRepository {
     }
   }
 
+  async deleteById(id: string): Promise<Result<void, Error>> {
+    try {
+      this.pending = this.pending.filter(item => item.id !== id);
+      const raw = localStorage.getItem(LocalStorageRoundRepository.KEY);
+      if (raw) {
+        const existing = JSON.parse(raw) as SerializedRound[];
+        const filtered = existing.filter(item => item.id !== id);
+        localStorage.setItem(LocalStorageRoundRepository.KEY, JSON.stringify(filtered));
+      }
+      return success(undefined);
+    } catch (e) {
+      return failure(e as Error);
+    }
+  }
+
   async getLatest(limit: number): Promise<Result<Round[], Error>> {
     try {
       this.flush();

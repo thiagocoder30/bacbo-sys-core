@@ -71,6 +71,17 @@ export class IndexedDBRoundRepository implements IRoundRepository {
     }
   }
 
+  async deleteById(id: string): Promise<Result<void, Error>> {
+    try {
+      this.pending = this.pending.filter(item => item.id !== id);
+      const db = await this.db();
+      await db.delete(STORE_NAME, id);
+      return success(undefined);
+    } catch (e) {
+      return failure(e as Error);
+    }
+  }
+
   async getLatest(limit: number): Promise<Result<Round[], Error>> {
     try {
       await this.flush();
