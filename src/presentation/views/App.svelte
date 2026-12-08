@@ -3,7 +3,8 @@
   import {
     BacBoOrchestrator,
     type AnalysisPayload,
-    type RiskProfile
+    type RiskProfile,
+    type TieCoverMode
   } from '../../application/BacBoOrchestrator';
   import { PaperCampaignUseCase } from '../../application/paper-trading/PaperCampaignUseCase';
   import { IndexedDBSessionRepository } from '../../infrastructure/database/IndexedDBSessionRepository';
@@ -16,17 +17,20 @@
   import PaperTrading from '../components/PaperTrading.svelte';
 
   const PROFILE_STORAGE_KEY = '@BacBoCore:profile';
+  const TIE_COVER_STORAGE_KEY = '@BacBoCore:tieCoverMode';
   const orchestrator = new BacBoOrchestrator();
   const campaign = new PaperCampaignUseCase(1000);
   const sessionRepo = new IndexedDBSessionRepository();
 
   let selectedProfile: RiskProfile = 'MODERATE';
+  let tieCoverMode: TieCoverMode = 'AUTO';
   let lastAnalysis: AnalysisPayload | null = null;
   let sessionStatus = campaign.getStatus();
   let sessionConfig = campaign.getConfig();
   let paperBalance = campaign.getBalance();
   let sessionMetrics = campaign.getMetrics();
   let paperActiveBet = campaign.getActiveBet();
+  let paperTieCoverBet = campaign.getTieCoverBet();
   let sessionLedger = campaign.getLedger();
 
   $: isWarmedUp = $gameStore.isWarmedUp;
@@ -34,11 +38,20 @@
   $: warmupRoundsCount = $gameStore.rounds.length - liveRoundsCount;
   $: lastError = $gameStore.lastError;
   $: recommendedStake = computeRecommendedStake(paperBalance, sessionConfig, lastAnalysis);
+  $: comboStake = computeComboStake(paperBalance, sessionConfig, lastAnalysis);
 
   $: if (!isWarmedUp) lastAnalysis = null;
 
   function computeRecommendedStake(_bal: number, _cfg: SessionConfig, analysis: AnalysisPayload | null): number {
     return campaign.calculateRecommendedStake(analysis);
+  }
+
+  function computeComboStake(
+    _bal: number,
+    _cfg: SessionConfig,
+    analysis: AnalysisPayload | null
+  ): { primary: number; tie: number; total: number } {
+    return campaign.calculateComboStake(analysis);
   }
 
   function runAnalysis(rounds: readonly Round[]) {
@@ -49,6 +62,7 @@
     const cd = campaign.getCooldownStats();
     lastAnalysis = orchestrator.analyze(rounds, {
       profile: selectedProfile,
+      tieCoverMode,
       consecutiveSignalLosses: cd.consecutiveSignalLosses,
       roundsSinceLastSignalLoss: cd.roundsSinceLastSignalLoss
     });
@@ -62,12 +76,21 @@
     runAnalysis($gameStore.rounds);
   }
 
+  function cycleTieCoverMode() {
+    tieCoverMode = tieCoverMode === 'AUTO' ? 'ALWAYS' : (tieCoverMode === 'ALWAYS' ? 'OFF' : 'AUTO');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TIE_COVER_STORAGE_KEY, tieCoverMode);
+    }
+    runAnalysis($gameStore.rounds);
+  }
+
   function syncSessionState(persist: boolean = true) {
     sessionStatus = campaign.getStatus();
     sessionConfig = campaign.getConfig();
     paperBalance = campaign.getBalance();
     sessionMetrics = campaign.getMetrics();
     paperActiveBet = campaign.getActiveBet();
+    paperTieCoverBet = campaign.getTieCoverBet();
     sessionLedger = campaign.getLedger();
     if (persist) {
       void sessionRepo.saveActiveSession(campaign.toSnapshot());
@@ -79,6 +102,10 @@
       const savedProfile = localStorage.getItem(PROFILE_STORAGE_KEY);
       if (savedProfile === 'CONSERVATIVE' || savedProfile === 'MODERATE' || savedProfile === 'AGGRESSIVE') {
         selectedProfile = savedProfile;
+      }
+      const savedTieMode = localStorage.getItem(TIE_COVER_STORAGE_KEY);
+      if (savedTieMode === 'AUTO' || savedTieMode === 'ALWAYS' || savedTieMode === 'OFF') {
+        tieCoverMode = savedTieMode;
       }
     }
 
@@ -111,6 +138,17 @@
 
   function handlePlaceBet(target: WinnerState, amount: number, source: string) {
     if (campaign.placeBet(target, amount, undefined, source)) {
+      syncSessionState(true);
+    }
+  }
+
+  function handlePlaceComboBet(
+    primaryTarget: 'PLAYER' | 'BANKER',
+    primaryAmount: number,
+    tieAmount: number,
+    source: string
+  ) {
+    if (campaign.placeComboBet(primaryTarget, primaryAmount, tieAmount, source)) {
       syncSessionState(true);
     }
   }
@@ -152,11 +190,18 @@
   <header>
     <div class="logo-area">
       <h1>BACBO<span>.SYS</span></h1>
-      <span class="version-pill">v2.4</span>
+      <span class="version-pill">v2.5</span>
       <span class="sample-badge">{liveRoundsCount}L/{warmupRoundsCount}W</span>
     </div>
 
     <div class="header-controls">
+      <button
+        class="tie-mode-btn {tieCoverMode === 'ALWAYS' ? 'on' : (tieCoverMode === 'AUTO' ? 'auto' : 'off')}"
+        title="Cobertura Tie em sinais direcionais: AUTO (Poisson) / ON (Sempre) / OFF"
+        on:click={cycleTieCoverMode}
+      >
+        +TIE:{tieCoverMode === 'ALWAYS' ? 'ON' : tieCoverMode}
+      </button>
       <div class="profile-switcher">
         <button class="prof-btn {selectedProfile === 'CONSERVATIVE' ? 'active' : ''}" on:click={() => setProfile('CONSERVATIVE')}>CONS</button>
         <button class="prof-btn {selectedProfile === 'MODERATE' ? 'active' : ''}" on:click={() => setProfile('MODERATE')}>MOD</button>
@@ -175,10 +220,8 @@
     <Roadmap compact={false} />
   {:else}
     <div class="live-cockpit">
-      <!-- 1. ENTRADA RÁPIDA 1-TOQUE -->
       <InputPad on:roundProcessed={handleRoundProcessed} />
 
-      <!-- 2. CÉREBRO MULTI-REGIME COMPACTO -->
       <section class="brain-compact">
         <div class="telemetry-ticker">
           <span>
@@ -212,8 +255,8 @@
           </div>
 
           <div class="alert {
-            lastAnalysis.verdict.status === 'ENTER_PLAYER' ? 'player-alert' :
-            lastAnalysis.verdict.status === 'ENTER_BANKER' ? 'banker-alert' :
+            lastAnalysis.verdict.status === 'ENTER_PLAYER' || lastAnalysis.verdict.status === 'ENTER_PLAYER_TIE' ? 'player-alert' :
+            lastAnalysis.verdict.status === 'ENTER_BANKER' || lastAnalysis.verdict.status === 'ENTER_BANKER_TIE' ? 'banker-alert' :
             lastAnalysis.verdict.status === 'ENTER_TIE' ? 'tie-alert' :
             lastAnalysis.verdict.status === 'COOLDOWN' ? 'cooldown-alert' :
             lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
@@ -224,23 +267,24 @@
         {/if}
       </section>
 
-      <!-- 3. EXECUÇÃO DE APOSTA & BANCA (SEM SCROLL) -->
       <PaperTrading
         status={sessionStatus}
         config={sessionConfig}
         balance={paperBalance}
         metrics={sessionMetrics}
         activeBet={paperActiveBet}
+        tieCoverBet={paperTieCoverBet}
         ledger={sessionLedger}
         {recommendedStake}
+        {comboStake}
         signalStatus={lastAnalysis?.verdict.status ?? 'WAIT_NEUTRAL'}
         onPlaceBet={handlePlaceBet}
+        onPlaceComboBet={handlePlaceComboBet}
         onCancelBet={handleCancelBet}
         onCloseSession={handleCloseSession}
         onStartNewSession={handleStartNewSession}
       />
 
-      <!-- 4. MINI BEAD PLATE (ÚLTIMAS 18 RODADAS) -->
       <Roadmap compact={true} />
     </div>
   {/if}
@@ -268,29 +312,42 @@
     margin-bottom: 6px;
     border-bottom: 1px solid #27272a;
   }
-  .logo-area { display: flex; align-items: center; gap: 6px; }
-  .logo-area h1 { margin: 0; font-size: 15px; font-weight: 800; color: #fff; }
+  .logo-area { display: flex; align-items: center; gap: 4px; }
+  .logo-area h1 { margin: 0; font-size: 14px; font-weight: 800; color: #fff; }
   .logo-area h1 span { color: #22c55e; }
   .version-pill {
     background: rgba(34, 197, 94, 0.15);
     color: #22c55e;
     border: 1px solid rgba(34, 197, 94, 0.4);
-    font-size: 9px;
+    font-size: 8.5px;
     font-weight: 800;
-    padding: 1px 5px;
+    padding: 1px 4px;
     border-radius: 4px;
   }
   .sample-badge {
-    font-size: 10px;
+    font-size: 9.5px;
     font-family: monospace;
     color: #a1a1aa;
     background: #18181b;
     border: 1px solid #27272a;
-    padding: 2px 5px;
+    padding: 2px 4px;
     border-radius: 4px;
   }
 
-  .header-controls { display: flex; align-items: center; gap: 5px; }
+  .header-controls { display: flex; align-items: center; gap: 4px; }
+  .tie-mode-btn {
+    border-radius: 5px;
+    padding: 3px 5px;
+    font-size: 8.5px;
+    font-weight: 800;
+    font-family: monospace;
+    cursor: pointer;
+    border: 1px solid #3f3f46;
+  }
+  .tie-mode-btn.auto { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border-color: rgba(245, 158, 11, 0.45); }
+  .tie-mode-btn.on { background: rgba(34, 197, 94, 0.2); color: #22c55e; border-color: rgba(34, 197, 94, 0.5); }
+  .tie-mode-btn.off { background: #18181b; color: #71717a; }
+
   .profile-switcher {
     display: flex;
     gap: 2px;
@@ -304,8 +361,8 @@
     color: #71717a;
     border: none;
     border-radius: 3px;
-    padding: 3px 6px;
-    font-size: 9px;
+    padding: 3px 5px;
+    font-size: 8.5px;
     font-weight: 800;
     cursor: pointer;
     font-family: monospace;
@@ -315,7 +372,7 @@
     background: #18181b;
     color: #a1a1aa;
     border: 1px solid #3f3f46;
-    padding: 3px 7px;
+    padding: 3px 6px;
     border-radius: 5px;
     font-size: 11px;
     cursor: pointer;
@@ -333,12 +390,7 @@
     font-family: monospace;
   }
 
-  .live-cockpit {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
+  .live-cockpit { display: flex; flex-direction: column; gap: 6px; }
   .brain-compact {
     background: #18181b;
     border: 1px solid #27272a;
@@ -348,7 +400,6 @@
     flex-direction: column;
     gap: 5px;
   }
-
   .telemetry-ticker {
     display: flex;
     justify-content: space-between;
@@ -366,11 +417,7 @@
   .telemetry-ticker strong { color: #f59e0b; }
   .sep { color: #3f3f46; }
 
-  .confluence-strip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+  .confluence-strip { display: flex; align-items: center; gap: 6px; }
   .tag-pill {
     background: #27272a;
     color: #e4e4e7;
@@ -381,18 +428,8 @@
     font-family: monospace;
     white-space: nowrap;
   }
-  .conf-bar {
-    flex: 1;
-    height: 4px;
-    background: #27272a;
-    border-radius: 2px;
-    overflow: hidden;
-  }
-  .conf-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #f59e0b, #22c55e);
-    transition: width 0.2s;
-  }
+  .conf-bar { flex: 1; height: 4px; background: #27272a; border-radius: 2px; overflow: hidden; }
+  .conf-fill { height: 100%; background: linear-gradient(90deg, #f59e0b, #22c55e); transition: width 0.2s; }
   .conf-num { font-size: 10px; font-family: monospace; font-weight: 800; color: #e4e4e7; }
 
   .alert {

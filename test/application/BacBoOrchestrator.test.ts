@@ -35,9 +35,11 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
       chopRounds.push(i % 2 === 0 ? mkQ('PLAYER', `c${i}`) : mkQ('BANKER', `c${i}`));
     }
     // Último vencedor foi BANKER -> Contra-Chop sugere PLAYER
-    const modRes = orchestrator.analyze(chopRounds, { profile: 'MODERATE' });
+    const modRes = orchestrator.analyze(chopRounds, { profile: 'MODERATE', tieCoverMode: 'OFF' });
     expect(modRes.verdict.status).toBe('ENTER_PLAYER');
     expect(modRes.strategyTag).toBe('CONTRA-CHOP');
+    const modCombo = orchestrator.analyze(chopRounds, { profile: 'MODERATE', tieCoverMode: 'AUTO' });
+    expect(modCombo.verdict.status).toBe('ENTER_PLAYER_TIE');
 
     const consRes = orchestrator.analyze(chopRounds, { profile: 'CONSERVATIVE' });
     expect(consRes.verdict.status).toBe('BLOCKED_CHOP');
@@ -99,7 +101,8 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
     rounds.push(mk(10, 3, 'm1'), mk(10, 3, 'm2'), mk(11, 4, 'm3'), mk(10, 3, 'm4'));
 
     const res = orchestrator.analyze(rounds);
-    expect(res.verdict.status).toBe('ENTER_PLAYER');
+    expect(res.verdict.status).toBe('ENTER_PLAYER_TIE');
+    expect(res.hasTieCover).toBe(true);
     expect(res.tieAdvisory).not.toBeNull();
   });
 });

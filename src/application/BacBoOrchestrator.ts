@@ -4,10 +4,13 @@ import { TrendStreakEngine, StreakSignal } from './engines/TrendStreakEngine';
 import { LongTailTieEngine, TieOpportunitySignal } from './engines/LongTailTieEngine';
 
 export type RiskProfile = 'CONSERVATIVE' | 'MODERATE' | 'AGGRESSIVE';
+export type TieCoverMode = 'AUTO' | 'ALWAYS' | 'OFF';
 
 export type TacticalStatus =
   | 'ENTER_PLAYER'
   | 'ENTER_BANKER'
+  | 'ENTER_PLAYER_TIE'
+  | 'ENTER_BANKER_TIE'
   | 'ENTER_TIE'
   | 'COOLDOWN'
   | 'BLOCKED_STREAK'
@@ -23,12 +26,15 @@ export interface TacticalVerdict {
 
 export interface OrchestratorContext {
   profile?: RiskProfile;
+  tieCoverMode?: TieCoverMode;
   consecutiveSignalLosses?: number;
   roundsSinceLastSignalLoss?: number;
 }
 
 export interface AnalysisPayload {
   profile: RiskProfile;
+  tieCoverMode: TieCoverMode;
+  hasTieCover: boolean;
   confluenceScore: number;
   strategyTag: string;
   cooldownRemaining: number;
@@ -49,6 +55,7 @@ const PROFILE_MIN_CONFLUENCE: Record<RiskProfile, number> = {
 export class BacBoOrchestrator {
   public analyze(rounds: readonly Round[], context?: OrchestratorContext): AnalysisPayload {
     const profile: RiskProfile = context?.profile ?? 'MODERATE';
+    const tieCoverMode: TieCoverMode = context?.tieCoverMode ?? 'AUTO';
     const consecutiveLosses = context?.consecutiveSignalLosses ?? 0;
     const roundsSinceLoss = context?.roundsSinceLastSignalLoss ?? 99;
 
@@ -66,7 +73,7 @@ export class BacBoOrchestrator {
         ? 2 - roundsSinceLoss
         : 0;
 
-    const evaluated = this.computeVerdict(
+    const baseEval = this.computeVerdict(
       rounds.length,
       profile,
       cooldownRemaining,
@@ -75,17 +82,61 @@ export class BacBoOrchestrator {
       tie
     );
 
+    const upgraded = this.applyTieCoverage(baseEval, tieCoverMode, tie);
+
     return {
       profile,
-      confluenceScore: evaluated.confluenceScore,
-      strategyTag: evaluated.strategyTag,
+      tieCoverMode,
+      hasTieCover: upgraded.hasTieCover,
+      confluenceScore: upgraded.confluenceScore,
+      strategyTag: upgraded.strategyTag,
       cooldownRemaining,
       momentum,
       streak,
       tie,
       tieAdvisory,
-      verdict: evaluated.verdict,
+      verdict: upgraded.verdict,
       sampleSize: rounds.length
+    };
+  }
+
+  private shouldAttachTieCover(mode: TieCoverMode, tie: TieOpportunitySignal | null): boolean {
+    if (mode === 'OFF') return false;
+    if (mode === 'ALWAYS') return true;
+    if (!tie) return false;
+    // AUTO: acopla cobertura Tie quando seca global >= 10 rds ou seca Elite 25:1/88:1 >= 95 rds
+    return tie.globalTieDelay >= 10 || tie.roundsSinceLast >= 95;
+  }
+
+  private applyTieCoverage(
+    evaluated: { verdict: TacticalVerdict; confluenceScore: number; strategyTag: string },
+    tieCoverMode: TieCoverMode,
+    tie: TieOpportunitySignal | null
+  ): { verdict: TacticalVerdict; confluenceScore: number; strategyTag: string; hasTieCover: boolean } {
+    const st = evaluated.verdict.status;
+    if (st !== 'ENTER_PLAYER' && st !== 'ENTER_BANKER') {
+      return { ...evaluated, hasTieCover: false };
+    }
+
+    if (!this.shouldAttachTieCover(tieCoverMode, tie)) {
+      return { ...evaluated, hasTieCover: false };
+    }
+
+    const side = st === 'ENTER_PLAYER' ? 'PLAYER' : 'BANKER';
+    const tieReason =
+      tie && tie.roundsSinceLast >= 95
+        ? `Seca Elite E${tie.roundsSinceLast}r`
+        : (tie && tie.globalTieDelay >= 10 ? `Seca Tie ${tie.globalTieDelay}r` : 'Proteção Ativa');
+
+    return {
+      confluenceScore: evaluated.confluenceScore,
+      strategyTag: `${evaluated.strategyTag} + TIE`,
+      hasTieCover: true,
+      verdict: {
+        status: st === 'ENTER_PLAYER' ? 'ENTER_PLAYER_TIE' : 'ENTER_BANKER_TIE',
+        headline: `⚡ SNIPER: ${side} + TIE (${evaluated.confluenceScore}/100)`,
+        subtext: `${evaluated.verdict.subtext} • Cobrir Tie (${tieReason})`
+      }
     };
   }
 
@@ -101,7 +152,6 @@ export class BacBoOrchestrator {
   }
 
   private computeTrendConfluence(momentum: MomentumSignal, streak: StreakSignal | null): number {
-    // Escala calibrada para SE exato da EWMA (zScore 1.85 -> ~65, 2.05 -> ~75, 2.25 -> ~85)
     const zPart = Math.min(45, Math.max(0, ((momentum.zScore - 1.45) / 1.05) * 45));
     const markovPart = streak
       ? Math.min(25, Math.max(0, ((streak.repeatRate - 0.30) / 0.45) * 25))
@@ -168,7 +218,7 @@ export class BacBoOrchestrator {
         verdict: {
           status: 'BLOCKED_FLOW',
           headline: `⏸️ AGUARDANDO CONFIRMAÇÃO DE FLUXO`,
-          subtext: `${momentum.dominant} domina (EWMA ${momentum.ewmaDelta.toFixed(2)}), mas última rodada foi contrária.`
+          subtext: `${momentum.dominant} domina (EWMA ${momentum.ewmaDelta.toFixed(2)}), mas persistência não confirmada.`
         }
       };
     }
@@ -181,7 +231,7 @@ export class BacBoOrchestrator {
         verdict: {
           status: momentum.dominant === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
           headline: `⚡ SNIPER: ENTRAR ${momentum.dominant} (${score}/100)`,
-          subtext: `EWMA ${momentum.ewmaDelta.toFixed(2)} | Z-Score ${momentum.zScore.toFixed(2)}σ | Perfil ${profile}`
+          subtext: `EWMA ${momentum.ewmaDelta.toFixed(2)} | Z-Score ${momentum.zScore.toFixed(2)}σ`
         }
       };
     }
@@ -251,19 +301,19 @@ export class BacBoOrchestrator {
           verdict: {
             status: target === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER',
             headline: `🔀 CONTRA-CHOP: ENTRAR ${target} (${score}/100)`,
-            subtext: `Alternância binomial confirmada (${(streak.chopRate * 100).toFixed(0)}%). Invertendo ${streak.dominant}.`
+            subtext: `Alternância binomial (${(streak.chopRate * 100).toFixed(0)}%). Invertendo ${streak.dominant}.`
           }
         };
       }
     }
 
-    // 2. Tendência Térmica tem prioridade sobre Bloco 2x2 quando EWMA + Z-Score estão ativos
+    // 2. Tendência Térmica tem prioridade sobre Bloco 2x2
     if (hasThermalSignal && momentum) {
       const trendEval = this.evaluateThermalTrend(profile, minScore, momentum, streak);
       if (trendEval) return trendEval;
     }
 
-    // 3. Regime BLOCO 2x2 (PP-BB-PP-B -> 2ª perna do par em mesa equilibrada)
+    // 3. Regime BLOCO 2x2 (PP-BB-PP-B)
     if (streak && streak.isDoubleBlock && streak.doubleBlockTarget && profile !== 'CONSERVATIVE') {
       const score = this.computeDoubleBlockConfluence(streak, momentum);
       if (score >= minScore) {
@@ -280,7 +330,7 @@ export class BacBoOrchestrator {
       }
     }
 
-    // 4. Pressão de Empate (Poisson) — Apenas em secas extremas (26+ rds global ou 220+ rds Elite) no perfil Agressivo
+    // 4. Pressão de Empate Pura (Poisson) — Secas extremas no perfil Agressivo
     if (tie && tie.isActionable && profile === 'AGGRESSIVE') {
       const extremeGlobalDrought = tie.globalTieDelay >= 26;
       const extremeEliteDrought = tie.roundsSinceLast >= 220;

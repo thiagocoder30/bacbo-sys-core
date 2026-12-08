@@ -16,10 +16,13 @@
   export let balance: number;
   export let metrics: SessionMetrics;
   export let activeBet: Readonly<ActiveBet> | null;
+  export let tieCoverBet: Readonly<ActiveBet> | null = null;
   export let ledger: readonly SettledBet[];
   export let recommendedStake: number;
+  export let comboStake: { primary: number; tie: number; total: number };
   export let signalStatus: TacticalStatus;
   export let onPlaceBet: (target: WinnerState, amount: number, source: string) => void;
+  export let onPlaceComboBet: (primaryTarget: 'PLAYER' | 'BANKER', primaryAmount: number, tieAmount: number, source: string) => void;
   export let onCancelBet: () => void;
   export let onCloseSession: () => void;
   export let onStartNewSession: (newConfig: SessionConfig) => void;
@@ -38,6 +41,7 @@
   let editTakeProfit = config.takeProfitPct;
 
   $: minStake = config.minStake ?? 2.5;
+  $: hasAnyActiveBet = activeBet !== null || tieCoverBet !== null;
   $: canBet = status === 'ACTIVE' && balance >= minStake - 1e-6;
   $: effectiveStake = canBet
     ? Math.min(balance, Math.max(minStake, customStake ?? recommendedStake))
@@ -45,6 +49,10 @@
   $: if (recommendedStake && customStake === null && canBet) {
     effectiveStake = Math.min(balance, Math.max(minStake, recommendedStake));
   }
+
+  $: isPlayerCombo = signalStatus === 'ENTER_PLAYER_TIE';
+  $: isBankerCombo = signalStatus === 'ENTER_BANKER_TIE';
+  $: canCombo = status === 'ACTIVE' && comboStake.total >= minStake * 2 && balance >= comboStake.total - 1e-6;
 
   function formatCompactMoney(val: number): string {
     return val % 1 === 0 ? val.toFixed(0) : val.toFixed(2);
@@ -83,6 +91,17 @@
 
   function executeBet(target: WinnerState) {
     if (!canBet) return;
+    if (target === 'PLAYER' && isPlayerCombo && canCombo) {
+      onPlaceComboBet('PLAYER', comboStake.primary, comboStake.tie, signalStatus);
+      customStake = null;
+      return;
+    }
+    if (target === 'BANKER' && isBankerCombo && canCombo) {
+      onPlaceComboBet('BANKER', comboStake.primary, comboStake.tie, signalStatus);
+      customStake = null;
+      return;
+    }
+
     const source =
       (signalStatus === 'ENTER_PLAYER' && target === 'PLAYER') ||
       (signalStatus === 'ENTER_BANKER' && target === 'BANKER') ||
@@ -131,12 +150,12 @@
     </div>
 
     <div class="stake-control">
-      <button class="step-btn" on:click={() => stepStake(-1)} disabled={!canBet || activeBet !== null}>-</button>
+      <button class="step-btn" on:click={() => stepStake(-1)} disabled={!canBet || hasAnyActiveBet}>-</button>
       <button class="stake-pill" title="Toque para voltar à stake sugerida (Mín. R$ {minStake.toFixed(2)})" on:click={resetStakeToSuggested}>
         <span class="m-lbl">{customStake !== null ? 'MANUAL' : `MÍN ${formatCompactMoney(minStake)}`}</span>
         <strong>R$ {formatCompactMoney(effectiveStake)}</strong>
       </button>
-      <button class="step-btn" on:click={() => stepStake(1)} disabled={!canBet || activeBet !== null}>+</button>
+      <button class="step-btn" on:click={() => stepStake(1)} disabled={!canBet || hasAnyActiveBet}>+</button>
     </div>
 
     <div class="bankroll-actions">
@@ -153,22 +172,31 @@
       </span>
       <button class="restart-btn" on:click={openConfigModal}>NOVA SESSÃO</button>
     </div>
-  {:else if activeBet}
+  {:else if hasAnyActiveBet}
     <div class="active-bet-strip">
       <span>
-        🎯 APOSTA ATIVA: <strong>{activeBet.target}</strong> • R$ {activeBet.amount.toFixed(2)} ({activeBet.payoutOdds}:1)
+        {#if activeBet && tieCoverBet}
+          🎯 COMBO: <strong>{activeBet.target} R$ {activeBet.amount.toFixed(2)}</strong> + <strong>TIE R$ {tieCoverBet.amount.toFixed(2)}</strong>
+        {:else if activeBet}
+          🎯 ATIVA: <strong>{activeBet.target}</strong> • R$ {activeBet.amount.toFixed(2)} ({activeBet.payoutOdds}:1)
+        {/if}
       </span>
       <button class="cancel-bet-btn" on:click={onCancelBet}>✕ CANCELAR</button>
     </div>
   {:else}
     <div class="bet-exec-row">
       <button
-        class="bet-btn player {signalStatus === 'ENTER_PLAYER' ? 'signal-glow-p' : ''}"
+        class="bet-btn player {signalStatus === 'ENTER_PLAYER' || isPlayerCombo ? 'signal-glow-p' : ''}"
         disabled={!canBet}
         on:click={() => executeBet('PLAYER')}
       >
-        <span>APOSTAR PLAYER</span>
-        <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
+        {#if isPlayerCombo && canCombo}
+          <span>PLAYER + TIE</span>
+          <small>R$ {comboStake.primary.toFixed(2)} + R$ {comboStake.tie.toFixed(2)}</small>
+        {:else}
+          <span>APOSTAR PLAYER</span>
+          <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
+        {/if}
       </button>
 
       <button
@@ -181,12 +209,17 @@
       </button>
 
       <button
-        class="bet-btn banker {signalStatus === 'ENTER_BANKER' ? 'signal-glow-b' : ''}"
+        class="bet-btn banker {signalStatus === 'ENTER_BANKER' || isBankerCombo ? 'signal-glow-b' : ''}"
         disabled={!canBet}
         on:click={() => executeBet('BANKER')}
       >
-        <span>APOSTAR BANKER</span>
-        <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
+        {#if isBankerCombo && canCombo}
+          <span>BANKER + TIE</span>
+          <small>R$ {comboStake.primary.toFixed(2)} + R$ {comboStake.tie.toFixed(2)}</small>
+        {:else}
+          <span>APOSTAR BANKER</span>
+          <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
+        {/if}
       </button>
     </div>
   {/if}
@@ -375,7 +408,7 @@
 
   .bet-exec-row {
     display: grid;
-    grid-template-columns: 1fr 0.72fr 1fr;
+    grid-template-columns: 1fr 0.65fr 1fr;
     gap: 6px;
   }
   .bet-btn {
@@ -393,7 +426,7 @@
     touch-action: manipulation;
   }
   .bet-btn span { font-size: 10px; letter-spacing: 0.3px; }
-  .bet-btn small { font-size: 9px; font-family: monospace; opacity: 0.8; }
+  .bet-btn small { font-size: 9px; font-family: monospace; opacity: 0.85; }
   .bet-btn.player { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); }
   .bet-btn.tie { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); }
   .bet-btn.banker { color: #f87171; border-color: rgba(248, 113, 113, 0.35); }
@@ -424,7 +457,7 @@
     color: #fbbf24;
     padding: 7px 10px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-family: monospace;
   }
   .cancel-bet-btn {

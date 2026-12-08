@@ -51,6 +51,7 @@ export interface SessionSnapshot {
   consecutiveSignalLosses: number;
   roundsSinceLastSignalLoss: number;
   activeBet: ActiveBet | null;
+  tieCoverBet?: ActiveBet | null;
   ledger: SettledBet[];
 }
 

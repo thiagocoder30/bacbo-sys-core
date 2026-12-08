@@ -78,6 +78,7 @@ export class PaperCampaignUseCase {
   private consecutiveSignalLosses!: number;
   private roundsSinceLastSignalLoss!: number;
   private activeBet!: ActiveBet | null;
+  private tieCoverBet!: ActiveBet | null;
   private ledger!: SettledBet[];
 
   constructor(initialConfig?: number | Partial<SessionConfig>) {
@@ -99,6 +100,7 @@ export class PaperCampaignUseCase {
     this.consecutiveSignalLosses = 0;
     this.roundsSinceLastSignalLoss = 99;
     this.activeBet = null;
+    this.tieCoverBet = null;
     this.ledger = [];
   }
 
@@ -116,6 +118,7 @@ export class PaperCampaignUseCase {
     this.consecutiveSignalLosses = snapshot.consecutiveSignalLosses ?? 0;
     this.roundsSinceLastSignalLoss = snapshot.roundsSinceLastSignalLoss ?? 99;
     this.activeBet = snapshot.activeBet ? { ...snapshot.activeBet } : null;
+    this.tieCoverBet = snapshot.tieCoverBet ? { ...snapshot.tieCoverBet } : null;
     this.ledger = snapshot.ledger.map(item => ({ ...item }));
   }
 
@@ -134,13 +137,11 @@ export class PaperCampaignUseCase {
       consecutiveSignalLosses: this.consecutiveSignalLosses,
       roundsSinceLastSignalLoss: this.roundsSinceLastSignalLoss,
       activeBet: this.activeBet ? { ...this.activeBet } : null,
+      tieCoverBet: this.tieCoverBet ? { ...this.tieCoverBet } : null,
       ledger: this.ledger.map(item => ({ ...item }))
     };
   }
 
-  /**
-   * Calcula a stake recomendada respeitando o piso mínimo da mesa (R$ 2,50 Ao Vivo / R$ 5,00 Original).
-   */
   public calculateRecommendedStake(analysis: AnalysisPayload | null): number {
     const minStake = this.config.minStake;
     if (this.balance < minStake - 1e-6) return 0;
@@ -157,7 +158,12 @@ export class PaperCampaignUseCase {
       const confluence = analysis?.confluenceScore ?? 50;
       if (status === 'ENTER_TIE') {
         rawStake = this.balance * 0.005;
-      } else if (status === 'ENTER_PLAYER' || status === 'ENTER_BANKER') {
+      } else if (
+        status === 'ENTER_PLAYER' ||
+        status === 'ENTER_BANKER' ||
+        status === 'ENTER_PLAYER_TIE' ||
+        status === 'ENTER_BANKER_TIE'
+      ) {
         const edgeBoost = Math.max(0.015, ((confluence - 55) / 45) * 0.06);
         const pWin = Math.min(0.56, 0.44367 + edgeBoost);
         const pTie = 0.11265;
@@ -175,6 +181,26 @@ export class PaperCampaignUseCase {
     return Math.min(this.balance, withFloor);
   }
 
+  /**
+   * Calcula a divisão ideal para entrada combo (Direcional 2x mínimo + Tie 1x mínimo).
+   */
+  public calculateComboStake(analysis: AnalysisPayload | null): { primary: number; tie: number; total: number } {
+    const minStake = this.config.minStake;
+    if (this.balance < minStake * 2 - 1e-6) {
+      return { primary: 0, tie: 0, total: 0 };
+    }
+    const baseSingle = this.calculateRecommendedStake(analysis);
+    const tie = minStake;
+    const maxPrimary = Math.round((this.balance - tie) * 100) / 100;
+    const desiredPrimary = this.balance >= minStake * 3 ? Math.max(minStake * 2, baseSingle) : minStake;
+    const primary = Math.min(maxPrimary, desiredPrimary);
+    return {
+      primary,
+      tie,
+      total: Math.round((primary + tie) * 100) / 100
+    };
+  }
+
   public placeBet(
     target: WinnerState,
     amount: number,
@@ -185,7 +211,7 @@ export class PaperCampaignUseCase {
     const cleanAmount = Math.round(amount * 100) / 100;
     if (cleanAmount < this.config.minStake - 1e-6) return false;
     if (cleanAmount > this.balance + 1e-6) return false;
-    if (this.activeBet !== null) return false;
+    if (this.hasActiveBet()) return false;
 
     const finalAmount = Math.min(this.balance, cleanAmount);
     const resolvedOdds =
@@ -203,60 +229,124 @@ export class PaperCampaignUseCase {
     return true;
   }
 
-  public cancelActiveBet(): boolean {
-    if (!this.activeBet || this.status !== 'ACTIVE') return false;
-    this.balance = Math.round((this.balance + this.activeBet.amount) * 100) / 100;
-    this.activeBet = null;
+  /**
+   * Posiciona entrada simultânea: Lado Direcional (PLAYER ou BANKER) + Cobertura TIE.
+   */
+  public placeComboBet(
+    primaryTarget: 'PLAYER' | 'BANKER',
+    primaryAmount: number,
+    tieAmount: number,
+    signalSource: string = 'COMBO'
+  ): boolean {
+    if (this.status !== 'ACTIVE') return false;
+    if (this.hasActiveBet()) return false;
+
+    const cleanPrimary = Math.round(primaryAmount * 100) / 100;
+    const cleanTie = Math.round(tieAmount * 100) / 100;
+    const total = Math.round((cleanPrimary + cleanTie) * 100) / 100;
+
+    if (cleanPrimary < this.config.minStake - 1e-6 || cleanTie < this.config.minStake - 1e-6) {
+      return false;
+    }
+    if (total > this.balance + 1e-6) return false;
+
+    this.balance = Math.round((this.balance - total) * 100) / 100;
+    this.activeBet = {
+      target: primaryTarget,
+      amount: cleanPrimary,
+      payoutOdds: 1.0,
+      signalSource
+    };
+    this.tieCoverBet = {
+      target: 'TIE',
+      amount: cleanTie,
+      payoutOdds: 4,
+      signalSource: `${signalSource}_TIE`
+    };
     return true;
   }
 
-  public reconcileRound(round: Round): SettledBet | null {
-    if (!this.activeBet) {
-      if (this.consecutiveSignalLosses > 0) {
-        this.roundsSinceLastSignalLoss++;
-      }
-      return null;
-    }
+  public cancelActiveBet(): boolean {
+    if (!this.hasActiveBet() || this.status !== 'ACTIVE') return false;
+    const refund = (this.activeBet?.amount ?? 0) + (this.tieCoverBet?.amount ?? 0);
+    this.balance = Math.round((this.balance + refund) * 100) / 100;
+    this.activeBet = null;
+    this.tieCoverBet = null;
+    return true;
+  }
 
-    const { target, amount, payoutOdds, signalSource } = this.activeBet;
+  private settleSingleLeg(bet: ActiveBet, round: Round): SettledBet {
     const winner = round.getWinner();
-
     let outcome: BetOutcome;
-    let effectiveOdds = payoutOdds;
+    let effectiveOdds = bet.payoutOdds;
     let returned = 0;
 
-    if (target === winner) {
+    if (bet.target === winner) {
       outcome = 'WON';
       effectiveOdds =
         winner === 'TIE'
           ? (round.isQuick() ? 4 : Round.getTiePayoutForSum(round.getPlayerSum().getValue()))
-          : payoutOdds;
-      returned = amount * (effectiveOdds + 1);
-    } else if (winner === 'TIE' && (target === 'PLAYER' || target === 'BANKER')) {
+          : bet.payoutOdds;
+      returned = bet.amount * (effectiveOdds + 1);
+    } else if (winner === 'TIE' && (bet.target === 'PLAYER' || bet.target === 'BANKER')) {
       outcome = 'PUSH_90';
       effectiveOdds = 0;
-      returned = amount * 0.9;
+      returned = bet.amount * 0.9;
     } else {
       outcome = 'LOST';
       effectiveOdds = 0;
       returned = 0;
     }
 
-    const isSignalBet = signalSource !== 'MANUAL';
+    this.balance = Math.round((this.balance + returned) * 100) / 100;
+    const pnl = Math.round((returned - bet.amount) * 100) / 100;
+
+    const settled: SettledBet = {
+      id: generateBetId(),
+      roundId: round.getId(),
+      target: bet.target,
+      outcome,
+      stake: bet.amount,
+      payoutOdds: effectiveOdds,
+      pnl,
+      balanceAfter: this.balance,
+      signalSource: bet.signalSource,
+      timestamp: round.getTimestamp()
+    };
+
+    this.ledger.push(settled);
+    return settled;
+  }
+
+  public reconcileRound(round: Round): SettledBet | null {
+    if (!this.activeBet && !this.tieCoverBet) {
+      if (this.consecutiveSignalLosses > 0) {
+        this.roundsSinceLastSignalLoss++;
+      }
+      return null;
+    }
+
+    const legs: ActiveBet[] = [];
+    if (this.activeBet) legs.push(this.activeBet);
+    if (this.tieCoverBet) legs.push(this.tieCoverBet);
+
+    const settledLegs = legs.map(leg => this.settleSingleLeg(leg, round));
+
+    const isSignalBet = legs.some(leg => leg.signalSource !== 'MANUAL');
+    const anyWon = settledLegs.some(s => s.outcome === 'WON');
+    const allLost = settledLegs.every(s => s.outcome === 'LOST');
+
     if (isSignalBet) {
-      if (outcome === 'LOST') {
+      if (allLost) {
         this.consecutiveSignalLosses++;
         this.roundsSinceLastSignalLoss = 0;
-      } else if (outcome === 'WON') {
+      } else if (anyWon) {
         this.consecutiveSignalLosses = 0;
         this.roundsSinceLastSignalLoss = 99;
       }
     } else if (this.consecutiveSignalLosses > 0) {
       this.roundsSinceLastSignalLoss++;
     }
-
-    this.balance = Math.round((this.balance + returned) * 100) / 100;
-    const pnl = Math.round((returned - amount) * 100) / 100;
 
     if (this.balance > this.peakBalance) {
       this.peakBalance = this.balance;
@@ -270,23 +360,10 @@ export class PaperCampaignUseCase {
       this.maxDrawdownPct = currentDdPct;
     }
 
-    const settled: SettledBet = {
-      id: generateBetId(),
-      roundId: round.getId(),
-      target,
-      outcome,
-      stake: amount,
-      payoutOdds: effectiveOdds,
-      pnl,
-      balanceAfter: this.balance,
-      signalSource,
-      timestamp: round.getTimestamp()
-    };
-
-    this.ledger.push(settled);
     this.activeBet = null;
+    this.tieCoverBet = null;
     this.evaluateCircuitBreakers();
-    return settled;
+    return settledLegs[settledLegs.length - 1];
   }
 
   private evaluateCircuitBreakers(): void {
@@ -301,9 +378,11 @@ export class PaperCampaignUseCase {
   }
 
   public closeSession(): void {
-    if (this.activeBet) {
-      this.balance = Math.round((this.balance + this.activeBet.amount) * 100) / 100;
+    if (this.hasActiveBet()) {
+      const refund = (this.activeBet?.amount ?? 0) + (this.tieCoverBet?.amount ?? 0);
+      this.balance = Math.round((this.balance + refund) * 100) / 100;
       this.activeBet = null;
+      this.tieCoverBet = null;
     }
     if (this.status === 'ACTIVE') {
       this.status = 'CLOSED';
@@ -365,7 +444,8 @@ export class PaperCampaignUseCase {
   public getConfig(): Readonly<SessionConfig> { return this.config; }
   public getBalance(): number { return this.balance; }
   public getActiveBet(): Readonly<ActiveBet> | null { return this.activeBet; }
-  public hasActiveBet(): boolean { return this.activeBet !== null; }
+  public getTieCoverBet(): Readonly<ActiveBet> | null { return this.tieCoverBet; }
+  public hasActiveBet(): boolean { return this.activeBet !== null || this.tieCoverBet !== null; }
   public getLedger(): readonly SettledBet[] { return this.ledger; }
   public getCooldownStats(): { consecutiveSignalLosses: number; roundsSinceLastSignalLoss: number } {
     return {

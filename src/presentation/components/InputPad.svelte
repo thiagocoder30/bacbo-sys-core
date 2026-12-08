@@ -1,6 +1,6 @@
 <script lang="ts">
   import { RoundSum } from '../../core/value-objects/RoundSum';
-  import { Round, type WinnerState } from '../../core/entities/Round';
+  import { Round, type TieMultiplier, type WinnerState } from '../../core/entities/Round';
   import { gameStore } from '../stores/gameStore';
   import { createEventDispatcher } from 'svelte';
 
@@ -11,9 +11,11 @@
   let pSum: number | null = null;
   let bSum: number | null = null;
   let showExactModal = false;
+  let showTieMultBar = false;
   let lastSubmitTime = 0;
   let errorMsg: string | null = null;
   const validSums = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const tieMultipliers: TieMultiplier[] = [4, 6, 10, 25, 88];
 
   $: hasRounds = $gameStore.rounds.length > 0;
 
@@ -32,6 +34,19 @@
     const round = Round.createQuick(createRoundId(now), winner, now, 'LIVE');
     gameStore.addRound(round);
     dispatch('roundProcessed', { round });
+    showTieMultBar = false;
+    errorMsg = null;
+  }
+
+  function submitTieMultiplier(mult: TieMultiplier) {
+    const now = Date.now();
+    if (now - lastSubmitTime < 150) return;
+    lastSubmitTime = now;
+
+    const round = Round.createTieWithMultiplier(createRoundId(now), mult, now, 'LIVE');
+    gameStore.addRound(round);
+    dispatch('roundProcessed', { round });
+    showTieMultBar = false;
     errorMsg = null;
   }
 
@@ -62,27 +77,39 @@
   }
 </script>
 
-<div class="cockpit-input-bar">
-  <button class="q-btn player" on:click={() => submitQuick('PLAYER')}>
-    <span class="q-main">+ PLAYER</span>
-    <span class="q-sub">1-Toque</span>
-  </button>
-
-  <button class="q-btn tie" on:click={() => submitQuick('TIE')}>
-    <span class="q-main">+ TIE</span>
-    <span class="q-sub">4:1+</span>
-  </button>
-
-  <button class="q-btn banker" on:click={() => submitQuick('BANKER')}>
-    <span class="q-main">+ BANKER</span>
-    <span class="q-sub">1-Toque</span>
-  </button>
-
-  <div class="q-tools">
-    <button class="tool-btn" title="Desfazer última rodada" disabled={!hasRounds} on:click={undoLastRound}>↩</button>
-    <button class="tool-btn" title="Placar Exato 2–12" on:click={() => showExactModal = true}>🔢</button>
+{#if showTieMultBar}
+  <div class="tie-mult-bar">
+    <span class="tm-label">TIE:</span>
+    {#each tieMultipliers as mult}
+      <button class="tm-btn {mult >= 10 ? 'high' : ''}" on:click={() => submitTieMultiplier(mult)}>
+        {mult}x
+      </button>
+    {/each}
+    <button class="tm-close" on:click={() => showTieMultBar = false}>✕</button>
   </div>
-</div>
+{:else}
+  <div class="cockpit-input-bar">
+    <button class="q-btn player" on:click={() => submitQuick('PLAYER')}>
+      <span class="q-main">+ PLAYER</span>
+      <span class="q-sub">1-Toque</span>
+    </button>
+
+    <button class="q-btn tie" on:click={() => showTieMultBar = true}>
+      <span class="q-main">+ TIE</span>
+      <span class="q-sub">4x–88x</span>
+    </button>
+
+    <button class="q-btn banker" on:click={() => submitQuick('BANKER')}>
+      <span class="q-main">+ BANKER</span>
+      <span class="q-sub">1-Toque</span>
+    </button>
+
+    <div class="q-tools">
+      <button class="tool-btn" title="Desfazer última rodada" disabled={!hasRounds} on:click={undoLastRound}>↩</button>
+      <button class="tool-btn" title="Placar Exato 2–12" on:click={() => showExactModal = true}>🔢</button>
+    </div>
+  </div>
+{/if}
 
 {#if errorMsg}
   <p class="error-msg">{errorMsg}</p>
@@ -161,11 +188,45 @@
   .q-btn.tie { background: rgba(34, 197, 94, 0.18); color: #22c55e; border-color: rgba(34, 197, 94, 0.5); }
   .q-btn.banker { background: rgba(248, 113, 113, 0.18); color: #f87171; border-color: rgba(248, 113, 113, 0.5); }
 
-  .q-tools {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .tie-mult-bar {
+    display: grid;
+    grid-template-columns: auto repeat(5, 1fr) 34px;
+    align-items: center;
+    gap: 5px;
+    background: #18181b;
+    border: 1px solid rgba(34, 197, 94, 0.5);
+    border-radius: 8px;
+    padding: 6px;
+    min-height: 44px;
   }
+  .tm-label { font-size: 10px; font-weight: 800; color: #22c55e; font-family: monospace; padding-left: 2px; }
+  .tm-btn {
+    height: 38px;
+    background: rgba(34, 197, 94, 0.18);
+    color: #22c55e;
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    border-radius: 6px;
+    font-weight: 800;
+    font-size: 12px;
+    font-family: monospace;
+    cursor: pointer;
+  }
+  .tm-btn.high {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.5);
+  }
+  .tm-close {
+    height: 38px;
+    background: #27272a;
+    color: #a1a1aa;
+    border: none;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+
+  .q-tools { display: flex; flex-direction: column; gap: 4px; }
   .tool-btn {
     flex: 1;
     background: #27272a;

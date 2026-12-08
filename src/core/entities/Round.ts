@@ -4,6 +4,7 @@ import { InvalidEntityIdError } from '../errors/DomainError';
 export type WinnerState = 'PLAYER' | 'BANKER' | 'TIE';
 export type RoundOrigin = 'WARMUP' | 'LIVE';
 export type RoundInputMode = 'EXACT' | 'QUICK';
+export type TieMultiplier = 4 | 6 | 10 | 25 | 88;
 
 export class Round {
   /** Expectativa condicional exata E[P - B | PLAYER] = 1778 / 575 no espaço 2d6 vs 2d6. */
@@ -69,6 +70,28 @@ export class Round {
       return new Round(id, RoundSum.create(5), RoundSum.create(8), timestamp, origin, 'QUICK');
     }
     return new Round(id, RoundSum.create(7), RoundSum.create(7), timestamp, origin, 'QUICK');
+  }
+
+  /** Cria rodada de empate com multiplicador oficial exato (4x, 6x, 10x, 25x ou 88x). */
+  public static createTieWithMultiplier(
+    id: string,
+    multiplier: TieMultiplier,
+    timestamp?: number,
+    origin: RoundOrigin = 'LIVE'
+  ): Round {
+    const canonicalSum: ValidSumValue =
+      multiplier === 88 ? 2 :
+      multiplier === 25 ? 3 :
+      multiplier === 10 ? 4 :
+      multiplier === 6 ? 5 : 7;
+    return new Round(
+      id,
+      RoundSum.create(canonicalSum),
+      RoundSum.create(canonicalSum),
+      timestamp,
+      origin,
+      'EXACT'
+    );
   }
 
   /** Tabela oficial Evolution Bac Bo para apostas em TIE conforme a soma empatada. */
