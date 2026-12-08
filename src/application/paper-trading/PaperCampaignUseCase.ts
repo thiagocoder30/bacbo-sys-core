@@ -55,6 +55,8 @@ export class PaperCampaignUseCase {
   private peakBalance!: number;
   private maxDrawdownAbs!: number;
   private maxDrawdownPct!: number;
+  private consecutiveSignalLosses!: number;
+  private roundsSinceLastSignalLoss!: number;
   private activeBet!: ActiveBet | null;
   private ledger!: SettledBet[];
 
@@ -74,6 +76,8 @@ export class PaperCampaignUseCase {
     this.peakBalance = resolved.initialBankroll;
     this.maxDrawdownAbs = 0;
     this.maxDrawdownPct = 0;
+    this.consecutiveSignalLosses = 0;
+    this.roundsSinceLastSignalLoss = 99;
     this.activeBet = null;
     this.ledger = [];
   }
@@ -89,6 +93,8 @@ export class PaperCampaignUseCase {
     this.peakBalance = snapshot.peakBalance;
     this.maxDrawdownAbs = snapshot.maxDrawdownAbs;
     this.maxDrawdownPct = snapshot.maxDrawdownPct;
+    this.consecutiveSignalLosses = snapshot.consecutiveSignalLosses ?? 0;
+    this.roundsSinceLastSignalLoss = snapshot.roundsSinceLastSignalLoss ?? 99;
     this.activeBet = snapshot.activeBet ? { ...snapshot.activeBet } : null;
     this.ledger = snapshot.ledger.map(item => ({ ...item }));
   }
@@ -105,13 +111,15 @@ export class PaperCampaignUseCase {
       peakBalance: this.peakBalance,
       maxDrawdownAbs: this.maxDrawdownAbs,
       maxDrawdownPct: this.maxDrawdownPct,
+      consecutiveSignalLosses: this.consecutiveSignalLosses,
+      roundsSinceLastSignalLoss: this.roundsSinceLastSignalLoss,
       activeBet: this.activeBet ? { ...this.activeBet } : null,
       ledger: this.ledger.map(item => ({ ...item }))
     };
   }
 
   /**
-   * Calcula a stake recomendada conforme o modo de gestão e a força do sinal atual.
+   * Calcula a stake recomendada escalada pelo Score de Confluência (0-100).
    */
   public calculateRecommendedStake(analysis: AnalysisPayload | null): number {
     if (this.balance <= 0) return 0;
@@ -124,21 +132,19 @@ export class PaperCampaignUseCase {
     } else if (mode === 'FIXED_PCT') {
       rawStake = (this.balance * this.config.baseStakePct) / 100;
     } else {
-      // FRACTIONAL_KELLY
       const status = analysis?.verdict.status ?? 'WAIT_NEUTRAL';
+      const confluence = analysis?.confluenceScore ?? 50;
       if (status === 'ENTER_TIE') {
-        // Micro-stake defensiva (0.5% da banca) para aposta de alta variância
         rawStake = this.balance * 0.005;
       } else if (status === 'ENTER_PLAYER' || status === 'ENTER_BANKER') {
-        const z = analysis?.momentum?.zScore ?? 1.85;
-        const pWin = Math.min(0.56, 0.44367 + 0.025 * Math.max(0, z - 1.5));
+        const edgeBoost = Math.max(0.015, ((confluence - 55) / 45) * 0.06);
+        const pWin = Math.min(0.56, 0.44367 + edgeBoost);
         const pTie = 0.11265;
         const pLose = 1 - pWin - pTie;
         const fullKelly = Math.max(0, pWin - pLose - 0.1 * pTie);
         const appliedPct = Math.min(0.05, Math.max(0.005, fullKelly * this.config.kellyFraction));
         rawStake = this.balance * appliedPct;
       } else {
-        // Entrada discricionária em mesa neutra: piso conservador de 1%
         rawStake = this.balance * 0.01;
       }
     }
@@ -148,11 +154,6 @@ export class PaperCampaignUseCase {
     return Math.min(this.balance, withFloor);
   }
 
-  /**
-   * Regra oficial Evolution Bac Bo:
-   * - PLAYER / BANKER: 1:1, devolve 90% no TIE
-   * - TIE: 4:1 a 88:1 liquidado conforme a soma exata empatada na rodada
-   */
   public placeBet(
     target: WinnerState,
     amount: number,
@@ -187,7 +188,13 @@ export class PaperCampaignUseCase {
   }
 
   public reconcileRound(round: Round): SettledBet | null {
-    if (!this.activeBet) return null;
+    if (!this.activeBet) {
+      if (this.consecutiveSignalLosses > 0) {
+        this.roundsSinceLastSignalLoss++;
+      }
+      return null;
+    }
+
     const { target, amount, payoutOdds, signalSource } = this.activeBet;
     const winner = round.getWinner();
 
@@ -199,7 +206,7 @@ export class PaperCampaignUseCase {
       outcome = 'WON';
       effectiveOdds =
         winner === 'TIE'
-          ? Round.getTiePayoutForSum(round.getPlayerSum().getValue())
+          ? (round.isQuick() ? 4 : Round.getTiePayoutForSum(round.getPlayerSum().getValue()))
           : payoutOdds;
       returned = amount * (effectiveOdds + 1);
     } else if (winner === 'TIE' && (target === 'PLAYER' || target === 'BANKER')) {
@@ -210,6 +217,19 @@ export class PaperCampaignUseCase {
       outcome = 'LOST';
       effectiveOdds = 0;
       returned = 0;
+    }
+
+    const isSignalBet = signalSource !== 'MANUAL';
+    if (isSignalBet) {
+      if (outcome === 'LOST') {
+        this.consecutiveSignalLosses++;
+        this.roundsSinceLastSignalLoss = 0;
+      } else if (outcome === 'WON') {
+        this.consecutiveSignalLosses = 0;
+        this.roundsSinceLastSignalLoss = 99;
+      }
+    } else if (this.consecutiveSignalLosses > 0) {
+      this.roundsSinceLastSignalLoss++;
     }
 
     this.balance = Math.round((this.balance + returned) * 100) / 100;
@@ -324,6 +344,12 @@ export class PaperCampaignUseCase {
   public getActiveBet(): Readonly<ActiveBet> | null { return this.activeBet; }
   public hasActiveBet(): boolean { return this.activeBet !== null; }
   public getLedger(): readonly SettledBet[] { return this.ledger; }
+  public getCooldownStats(): { consecutiveSignalLosses: number; roundsSinceLastSignalLoss: number } {
+    return {
+      consecutiveSignalLosses: this.consecutiveSignalLosses,
+      roundsSinceLastSignalLoss: this.roundsSinceLastSignalLoss
+    };
+  }
   public reset(initialBalance: number): void {
     this.startNewSession({ ...this.config, initialBankroll: initialBalance });
   }

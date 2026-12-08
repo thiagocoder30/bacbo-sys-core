@@ -3,21 +3,31 @@ import { InvalidEntityIdError } from '../errors/DomainError';
 
 export type WinnerState = 'PLAYER' | 'BANKER' | 'TIE';
 export type RoundOrigin = 'WARMUP' | 'LIVE';
+export type RoundInputMode = 'EXACT' | 'QUICK';
 
 export class Round {
+  /** Expectativa condicional exata E[P - B | PLAYER] = 1778 / 575 no espaço 2d6 vs 2d6. */
+  public static readonly QUICK_CONDITIONAL_DIFF = 1778 / 575;
+  /** Variância teórica exata da diferença em modo EXACTO: Var(2d6 - 2d6) = 35/3. */
+  public static readonly EXACT_DIFF_VARIANCE = 35 / 3;
+  /** Variância teórica exata da diferença em modo 1-TOQUE: (1778^2) / (575 * 648). */
+  public static readonly QUICK_DIFF_VARIANCE = (1778 * 1778) / (575 * 648);
+
   private readonly id: string;
   private readonly playerSum: RoundSum;
   private readonly bankerSum: RoundSum;
   private readonly winner: WinnerState;
   private readonly timestamp: number;
   private readonly origin: RoundOrigin;
+  private readonly inputMode: RoundInputMode;
 
   private constructor(
     id: string,
     playerSum: RoundSum,
     bankerSum: RoundSum,
     timestamp?: number,
-    origin: RoundOrigin = 'LIVE'
+    origin: RoundOrigin = 'LIVE',
+    inputMode: RoundInputMode = 'EXACT'
   ) {
     if (!id || id.trim() === '') throw new InvalidEntityIdError();
     this.id = id;
@@ -25,6 +35,7 @@ export class Round {
     this.bankerSum = bankerSum;
     this.timestamp = timestamp ?? Date.now();
     this.origin = origin;
+    this.inputMode = inputMode;
 
     const pVal = playerSum.getValue();
     const bVal = bankerSum.getValue();
@@ -41,7 +52,23 @@ export class Round {
     timestamp?: number,
     origin: RoundOrigin = 'LIVE'
   ): Round {
-    return new Round(id, playerSum, bankerSum, timestamp, origin);
+    return new Round(id, playerSum, bankerSum, timestamp, origin, 'EXACT');
+  }
+
+  /** Cria rodada rápida (1-Toque P/B/T) preservando invariantes e expectativa matemática. */
+  public static createQuick(
+    id: string,
+    winner: WinnerState,
+    timestamp?: number,
+    origin: RoundOrigin = 'LIVE'
+  ): Round {
+    if (winner === 'PLAYER') {
+      return new Round(id, RoundSum.create(8), RoundSum.create(5), timestamp, origin, 'QUICK');
+    }
+    if (winner === 'BANKER') {
+      return new Round(id, RoundSum.create(5), RoundSum.create(8), timestamp, origin, 'QUICK');
+    }
+    return new Round(id, RoundSum.create(7), RoundSum.create(7), timestamp, origin, 'QUICK');
   }
 
   /** Tabela oficial Evolution Bac Bo para apostas em TIE conforme a soma empatada. */
@@ -59,5 +86,24 @@ export class Round {
   public getWinner(): WinnerState { return this.winner; }
   public getTimestamp(): number { return this.timestamp; }
   public getOrigin(): RoundOrigin { return this.origin; }
+  public getInputMode(): RoundInputMode { return this.inputMode; }
   public isLive(): boolean { return this.origin === 'LIVE'; }
+  public isQuick(): boolean { return this.inputMode === 'QUICK'; }
+
+  /** Diferença efetiva (P - B) calibrada para o modo de entrada da rodada. */
+  public getEffectiveDiff(): number {
+    if (this.inputMode === 'EXACT') {
+      return this.playerSum.getValue() - this.bankerSum.getValue();
+    }
+    if (this.winner === 'PLAYER') return Round.QUICK_CONDITIONAL_DIFF;
+    if (this.winner === 'BANKER') return -Round.QUICK_CONDITIONAL_DIFF;
+    return 0;
+  }
+
+  /** Variância teórica da diferença neste giro (para erro padrão exato da EWMA). */
+  public getDiffVariance(): number {
+    return this.inputMode === 'EXACT'
+      ? Round.EXACT_DIFF_VARIANCE
+      : Round.QUICK_DIFF_VARIANCE;
+  }
 }

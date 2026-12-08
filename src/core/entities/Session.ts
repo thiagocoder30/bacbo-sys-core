@@ -45,6 +45,8 @@ export interface SessionSnapshot {
   peakBalance: number;
   maxDrawdownAbs: number;
   maxDrawdownPct: number;
+  consecutiveSignalLosses: number;
+  roundsSinceLastSignalLoss: number;
   activeBet: ActiveBet | null;
   ledger: SettledBet[];
 }

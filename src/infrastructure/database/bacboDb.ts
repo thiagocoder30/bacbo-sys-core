@@ -1,5 +1,5 @@
 import { openDB, IDBPDatabase } from 'idb';
-import { RoundOrigin } from '../../core/entities/Round';
+import { RoundInputMode, RoundOrigin, WinnerState } from '../../core/entities/Round';
 import { SessionSnapshot } from '../../core/entities/Session';
 
 export interface SerializedRound {
@@ -8,6 +8,8 @@ export interface SerializedRound {
   bSum: number;
   timestamp: number;
   origin?: RoundOrigin;
+  inputMode?: RoundInputMode;
+  winner?: WinnerState;
 }
 
 export interface StoredSessionRecord {

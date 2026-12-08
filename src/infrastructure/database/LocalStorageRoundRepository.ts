@@ -1,5 +1,5 @@
 import { IRoundRepository } from '../../application/ports/IRepository';
-import { Round } from '../../core/entities/Round';
+import { Round, RoundInputMode, RoundOrigin, WinnerState } from '../../core/entities/Round';
 import { RoundSum } from '../../core/value-objects/RoundSum';
 import { Result, success, failure } from '../../application/utils/Result';
 
@@ -8,6 +8,9 @@ interface SerializedRound {
   pSum: number;
   bSum: number;
   timestamp: number;
+  origin?: RoundOrigin;
+  inputMode?: RoundInputMode;
+  winner?: WinnerState;
 }
 
 export class LocalStorageRoundRepository implements IRoundRepository {
@@ -35,7 +38,10 @@ export class LocalStorageRoundRepository implements IRoundRepository {
         id: round.getId(),
         pSum: round.getPlayerSum().getValue(),
         bSum: round.getBankerSum().getValue(),
-        timestamp: round.getTimestamp()
+        timestamp: round.getTimestamp(),
+        origin: round.getOrigin(),
+        inputMode: round.getInputMode(),
+        winner: round.getWinner()
       });
       this.scheduleFlush();
       return success(undefined);
@@ -66,9 +72,19 @@ export class LocalStorageRoundRepository implements IRoundRepository {
       if (!raw) return success([]);
       const parsed = JSON.parse(raw) as SerializedRound[];
       const sliced = parsed.slice(-limit);
-      const rounds = sliced.map(s =>
-        Round.create(s.id, RoundSum.create(s.pSum), RoundSum.create(s.bSum), s.timestamp)
-      );
+      const rounds = sliced.map(s => {
+        if (s.inputMode === 'QUICK') {
+          const inferredWinner = s.winner ?? (s.pSum > s.bSum ? 'PLAYER' : (s.bSum > s.pSum ? 'BANKER' : 'TIE'));
+          return Round.createQuick(s.id, inferredWinner, s.timestamp, s.origin ?? 'LIVE');
+        }
+        return Round.create(
+          s.id,
+          RoundSum.create(s.pSum),
+          RoundSum.create(s.bSum),
+          s.timestamp,
+          s.origin ?? 'LIVE'
+        );
+      });
       return success(rounds);
     } catch (e) {
       return failure(e as Error);

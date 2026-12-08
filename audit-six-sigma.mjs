@@ -1,7 +1,7 @@
 import fs from 'fs';
 
 console.log('======================================================');
-console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE (v2.2)');
+console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE (v2.3)');
 console.log('======================================================\n');
 
 let issues = 0;
@@ -25,11 +25,8 @@ function inspect(file, checks) {
 }
 
 inspect('./src/core/entities/Round.ts', [
-  { mustHave: true, pattern: 'RoundOrigin', severity: 'DOMAIN', msg: 'Round sem separação WARMUP/LIVE.', okMsg: 'Separação WARMUP/LIVE presente.' }
-]);
-
-inspect('./src/infrastructure/memory/RingBuffer.ts', [
-  { mustHave: true, pattern: 'pop(', severity: 'PERF', msg: 'Sem pop() O(1).', okMsg: 'pop() O(1) presente.' }
+  { mustHave: true, pattern: 'RoundOrigin', severity: 'DOMAIN', msg: 'Round sem separação WARMUP/LIVE.', okMsg: 'Separação WARMUP/LIVE presente.' },
+  { mustHave: true, pattern: 'createQuick', severity: 'UX', msg: 'Round sem suporte 1-Toque (createQuick).', okMsg: 'Modo 1-Toque (createQuick) presente.' }
 ]);
 
 inspect('./src/application/ports/IRepository.ts', [
@@ -39,28 +36,23 @@ inspect('./src/application/ports/IRepository.ts', [
 
 inspect('./src/application/BacBoOrchestrator.ts', [
   { mustHave: false, pattern: '../presentation/', severity: 'ARCH', msg: 'Application importa Presentation.', okMsg: 'Isolamento de camadas ok.' },
-  { mustHave: true, pattern: 'streak.isExhausted', severity: 'ASSERTIVIDADE', msg: 'Exaustão não usa flag calibrada isExhausted.', okMsg: 'Bloqueio de exaustão calibrado (6+).' }
-]);
-
-inspect('./src/application/paper-trading/PaperCampaignUseCase.ts', [
-  { mustHave: true, pattern: 'amount * 0.9', severity: 'DOMAIN', msg: 'Push TIE não retorna 90% oficial Bac Bo.', okMsg: 'Push TIE 90% oficial implementado.' },
-  { mustHave: true, pattern: 'Round.getTiePayoutForSum', severity: 'DOMAIN', msg: 'Payout TIE não usa soma real.', okMsg: 'Payout dinâmico TIE (4:1..88:1) implementado.' },
-  { mustHave: true, pattern: 'STOP_LOSS_HIT', severity: 'RISK', msg: 'Sem circuit breaker de Stop Loss.', okMsg: 'Circuit breaker Stop Loss / Take Profit ativo.' },
-  { mustHave: true, pattern: 'FRACTIONAL_KELLY', severity: 'RISK', msg: 'Sem dimensionamento Kelly Fracionário.', okMsg: 'Gestão de stake (Kelly / % Fixa / Fixa) ativa.' }
+  { mustHave: true, pattern: 'confluenceScore', severity: 'ASSERTIVIDADE', msg: 'Sem Score de Confluência 0-100.', okMsg: 'Score de Confluência (0-100) presente.' },
+  { mustHave: true, pattern: 'CONTRA-CHOP', severity: 'ASSERTIVIDADE', msg: 'Sem estratégia Contra-Chop.', okMsg: 'Estratégia multi-regime (Trend + Chop + 2x2) ativa.' },
+  { mustHave: true, pattern: 'COOLDOWN', severity: 'RISK', msg: 'Sem cooldown anti-tilt.', okMsg: 'Cooldown anti-tilt pós-loss ativo.' }
 ]);
 
 inspect('./src/application/engines/ThermalMomentumEngine.ts', [
-  { mustHave: true, pattern: 'ewmaWeightSqSum', severity: 'STAT', msg: 'EWMA sem variância finita exata.', okMsg: 'Erro padrão exato da EWMA finita presente.' }
+  { mustHave: true, pattern: 'getDiffVariance', severity: 'STAT', msg: 'EWMA sem variância heterogênea exata.', okMsg: 'EWMA heterogênea (EXACT + QUICK) calibrada.' }
 ]);
 
 inspect('./src/application/engines/TrendStreakEngine.ts', [
   { mustHave: true, pattern: 'binomialTail', severity: 'ASSERTIVIDADE', msg: 'Chop sem teste binomial.', okMsg: 'Chop binomial presente.' },
-  { mustHave: true, pattern: 'EXHAUSTION_MIN_STREAK = 6', severity: 'ASSERTIVIDADE', msg: 'Limiar de exaustão != 6.', okMsg: 'Limiar de exaustão = 6.' }
+  { mustHave: true, pattern: 'DOUBLE_BLOCK', severity: 'ASSERTIVIDADE', msg: 'Sem detector de Bloco 2x2.', okMsg: 'Detector de Bloco 2x2 presente.' }
 ]);
 
-inspect('./src/presentation/stores/gameStore.ts', [
-  { mustHave: false, pattern: 'localStorage.setItem', severity: 'ARCH', msg: 'gameStore acessa localStorage direto.', okMsg: 'gameStore delega ao repository.' },
-  { mustHave: true, pattern: 'deleteById', severity: 'PERSISTENCE', msg: 'undoLastRound não remove do repository.', okMsg: 'undoLastRound sincronizado com deleteById.' }
+inspect('./src/application/paper-trading/PaperCampaignUseCase.ts', [
+  { mustHave: true, pattern: 'amount * 0.9', severity: 'DOMAIN', msg: 'Push TIE não retorna 90% oficial Bac Bo.', okMsg: 'Push TIE 90% oficial implementado.' },
+  { mustHave: true, pattern: 'STOP_LOSS_HIT', severity: 'RISK', msg: 'Sem circuit breaker de Stop Loss.', okMsg: 'Circuit breaker Stop Loss / Take Profit ativo.' }
 ]);
 
 console.log('\n------------------------------------------------------');

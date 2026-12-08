@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gameStore } from '../stores/gameStore';
+  import type { Round } from '../../core/entities/Round';
 
   $: rounds = $gameStore.rounds;
 
@@ -8,23 +9,35 @@
     if (winner === 'BANKER') return '#d14f4f';
     return '#4caf50';
   }
+
+  function formatBeadLabel(round: Round): string {
+    if (round.isQuick()) {
+      return round.getWinner() === 'PLAYER' ? 'P' : (round.getWinner() === 'BANKER' ? 'B' : 'T');
+    }
+    return String(round.getWinner() === 'BANKER' ? round.getBankerSum().getValue() : round.getPlayerSum().getValue());
+  }
+
+  function formatBeadTitle(round: Round): string {
+    if (round.isQuick()) {
+      return `[${round.getOrigin()} | 1-Toque] ${round.getWinner()}`;
+    }
+    return `[${round.getOrigin()} | Exato] P:${round.getPlayerSum().getValue()} B:${round.getBankerSum().getValue()}`;
+  }
 </script>
 
 <div class="roadmap-container">
   <div class="roadmap-header">
     <h3>Bead Plate (Últimas Rodadas)</h3>
-    <span class="legend">Borda tracejada = Warmup</span>
+    <span class="legend">P/B/T = 1-Toque • Número = Soma Exata</span>
   </div>
   <div class="bead-plate">
     {#each rounds as round}
       <div
         class="bead {round.getOrigin() === 'WARMUP' ? 'warmup-bead' : ''}"
         style="background-color: {getColor(round.getWinner())}"
-        title="[{round.getOrigin()}] P:{round.getPlayerSum().getValue()} B:{round.getBankerSum().getValue()}"
+        title={formatBeadTitle(round)}
       >
-        <span class="score">
-          {round.getWinner() === 'BANKER' ? round.getBankerSum().getValue() : round.getPlayerSum().getValue()}
-        </span>
+        <span class="score">{formatBeadLabel(round)}</span>
       </div>
     {/each}
 
@@ -41,6 +54,6 @@
   .legend { font-size: 9px; color: #71717a; font-family: monospace; }
   .bead-plate { display: flex; flex-wrap: wrap; gap: 5px; min-height: 44px; align-content: flex-start; }
   .bead { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; color: white; box-shadow: inset 0px 0px 4px rgba(0,0,0,0.5); cursor: default; }
-  .warmup-bead { opacity: 0.6; border: 1px dashed rgba(255, 255, 255, 0.7); }
+  .warmup-bead { opacity: 0.65; border: 1px dashed rgba(255, 255, 255, 0.7); }
   .empty-state { color: #71717a; font-style: italic; font-size: 12px; margin: 4px 0; }
 </style>

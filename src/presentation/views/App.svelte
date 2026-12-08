@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { BacBoOrchestrator, type AnalysisPayload } from '../../application/BacBoOrchestrator';
+  import {
+    BacBoOrchestrator,
+    type AnalysisPayload,
+    type RiskProfile
+  } from '../../application/BacBoOrchestrator';
   import { PaperCampaignUseCase } from '../../application/paper-trading/PaperCampaignUseCase';
   import { IndexedDBSessionRepository } from '../../infrastructure/database/IndexedDBSessionRepository';
   import { gameStore } from '../stores/gameStore';
@@ -11,10 +15,12 @@
   import WarmupPad from '../components/WarmupPad.svelte';
   import PaperTrading from '../components/PaperTrading.svelte';
 
+  const PROFILE_STORAGE_KEY = '@BacBoCore:profile';
   const orchestrator = new BacBoOrchestrator();
   const campaign = new PaperCampaignUseCase(1000);
   const sessionRepo = new IndexedDBSessionRepository();
 
+  let selectedProfile: RiskProfile = 'MODERATE';
   let lastAnalysis: AnalysisPayload | null = null;
   let sessionStatus = campaign.getStatus();
   let sessionConfig = campaign.getConfig();
@@ -27,12 +33,34 @@
   $: liveRoundsCount = $gameStore.rounds.filter(r => r.isLive()).length;
   $: warmupRoundsCount = $gameStore.rounds.length - liveRoundsCount;
   $: lastError = $gameStore.lastError;
-  function computeRecommendedStake(_bal: number, _cfg: SessionConfig, analysis: AnalysisPayload | null): number {
-    return campaign.calculateRecommendedStake(analysis);
-  }
   $: recommendedStake = computeRecommendedStake(paperBalance, sessionConfig, lastAnalysis);
 
   $: if (!isWarmedUp) lastAnalysis = null;
+
+  function computeRecommendedStake(_bal: number, _cfg: SessionConfig, analysis: AnalysisPayload | null): number {
+    return campaign.calculateRecommendedStake(analysis);
+  }
+
+  function runAnalysis(rounds: readonly Round[]) {
+    if (rounds.length === 0) {
+      lastAnalysis = null;
+      return;
+    }
+    const cd = campaign.getCooldownStats();
+    lastAnalysis = orchestrator.analyze(rounds, {
+      profile: selectedProfile,
+      consecutiveSignalLosses: cd.consecutiveSignalLosses,
+      roundsSinceLastSignalLoss: cd.roundsSinceLastSignalLoss
+    });
+  }
+
+  function setProfile(profile: RiskProfile) {
+    selectedProfile = profile;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PROFILE_STORAGE_KEY, profile);
+    }
+    runAnalysis($gameStore.rounds);
+  }
 
   function syncSessionState(persist: boolean = true) {
     sessionStatus = campaign.getStatus();
@@ -47,6 +75,13 @@
   }
 
   onMount(async () => {
+    if (typeof localStorage !== 'undefined') {
+      const savedProfile = localStorage.getItem(PROFILE_STORAGE_KEY);
+      if (savedProfile === 'CONSERVATIVE' || savedProfile === 'MODERATE' || savedProfile === 'AGGRESSIVE') {
+        selectedProfile = savedProfile;
+      }
+    }
+
     const [wasWarmedUp, savedSessionRes] = await Promise.all([
       gameStore.loadFromStorage(),
       sessionRepo.loadActiveSession()
@@ -58,20 +93,20 @@
     }
 
     if (wasWarmedUp && gameStore.getRounds().length > 0) {
-      lastAnalysis = orchestrator.analyze(gameStore.getRounds());
+      runAnalysis(gameStore.getRounds());
     }
   });
 
   $: if (isWarmedUp && $gameStore.rounds.length > 0 && !lastAnalysis) {
-    lastAnalysis = orchestrator.analyze($gameStore.rounds);
+    runAnalysis($gameStore.rounds);
   }
 
-  function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload; round?: Round }>) {
-    lastAnalysis = event.detail.analysis;
+  function handleRoundProcessed(event: CustomEvent<{ round?: Round }>) {
     if (event.detail.round) {
       campaign.reconcileRound(event.detail.round);
       syncSessionState(true);
     }
+    runAnalysis($gameStore.rounds);
   }
 
   function handlePlaceBet(target: WinnerState, amount: number, source: string) {
@@ -100,6 +135,7 @@
     }
     campaign.startNewSession(newConfig);
     syncSessionState(true);
+    runAnalysis($gameStore.rounds);
   }
 
   function forceReset() {
@@ -110,13 +146,20 @@
       syncSessionState(true);
     }
   }
+
+  function formatRegimeLabel(regime?: string): string {
+    if (regime === 'CHOP') return 'PING-PONG';
+    if (regime === 'DOUBLE_BLOCK') return 'BLOCO 2x2';
+    if (regime === 'TREND') return 'TENDÊNCIA';
+    return 'EQUILÍBRIO';
+  }
 </script>
 
 <main class="app-container">
   <header>
     <div class="logo-area">
       <h1>BACBO<span>.SYS</span></h1>
-      <span class="version-pill">v2.2</span>
+      <span class="version-pill">v2.3</span>
     </div>
     <div class="status-bar">
       <div class="telemetry-pill">
@@ -125,8 +168,8 @@
       </div>
       <div class="telemetry-pill">
         <span class="pill-label">REGIME</span>
-        <span class="pill-value {lastAnalysis?.streak?.isChoppy ? 'warn' : 'ok'}">
-          {lastAnalysis?.streak?.regime === 'CHOP' ? 'PING-PONG' : (lastAnalysis?.streak?.regime === 'TREND' ? 'TENDÊNCIA' : 'EQUILÍBRIO')}
+        <span class="pill-value {lastAnalysis?.streak?.regime === 'CHOP' ? 'warn' : 'ok'}">
+          {formatRegimeLabel(lastAnalysis?.streak?.regime)}
         </span>
       </div>
       <button class="reset-btn" on:click={forceReset}>🔄 RESET</button>
@@ -143,12 +186,25 @@
   {:else}
     <div class="grid-layout">
       <section class="input-section">
-        <InputPad {orchestrator} on:roundProcessed={handleRoundProcessed} />
+        <InputPad on:roundProcessed={handleRoundProcessed} />
 
         <div class="signals-panel-enterprise">
           <div class="panel-header">
-            <h3>CÉREBROS MATEMÁTICOS (TELEMETRIA)</h3>
-            <div class="pulse-indicator {lastAnalysis ? 'active' : ''}"></div>
+            <h3>CÉREBRO MULTI-REGIME</h3>
+            <div class="profile-switcher">
+              <button
+                class="prof-btn {selectedProfile === 'CONSERVATIVE' ? 'active' : ''}"
+                on:click={() => setProfile('CONSERVATIVE')}
+              >CONS</button>
+              <button
+                class="prof-btn {selectedProfile === 'MODERATE' ? 'active' : ''}"
+                on:click={() => setProfile('MODERATE')}
+              >MOD</button>
+              <button
+                class="prof-btn {selectedProfile === 'AGGRESSIVE' ? 'active' : ''}"
+                on:click={() => setProfile('AGGRESSIVE')}
+              >AGR</button>
+            </div>
           </div>
 
           <div class="telemetry-grid">
@@ -166,12 +222,12 @@
             </div>
 
             <div class="telemetry-card">
-              <span class="t-label">Exaustão & Entropia</span>
+              <span class="t-label">Markov & Padrão Estrutural</span>
               {#if lastAnalysis?.streak && lastAnalysis.streak.dominant !== 'NONE'}
-                <strong class="t-value {lastAnalysis.streak.isExhausted || lastAnalysis.streak.isChoppy ? 'highlight-risk' : 'muted'}">
-                  {lastAnalysis.streak.consecutiveCount}x {lastAnalysis.streak.dominant} {lastAnalysis.streak.isExhausted ? '(EXAUSTÃO)' : ''}
+                <strong class="t-value {lastAnalysis.streak.isExhausted || lastAnalysis.streak.isChoppy || lastAnalysis.streak.isDoubleBlock ? 'highlight-momentum' : 'muted'}">
+                  {lastAnalysis.streak.consecutiveCount}x {lastAnalysis.streak.dominant} • {formatRegimeLabel(lastAnalysis.streak.regime)}
                 </strong>
-                <small class="t-sub">Alternância (Chop): {(lastAnalysis.streak.chopRate * 100).toFixed(0)}%</small>
+                <small class="t-sub">Repetição: {(lastAnalysis.streak.repeatRate * 100).toFixed(0)}% | Chop: {(lastAnalysis.streak.chopRate * 100).toFixed(0)}%</small>
               {:else}
                 <span class="t-value muted">0x</span>
                 <small class="t-sub">Sem repetições</small>
@@ -209,10 +265,21 @@
 
           <div class="signal-decision">
             {#if lastAnalysis}
+              <div class="confluence-strip">
+                <span class="tag-pill">{lastAnalysis.strategyTag}</span>
+                <div class="conf-bar-wrap">
+                  <div class="conf-bar">
+                    <div class="conf-fill" style="width: {lastAnalysis.confluenceScore}%"></div>
+                  </div>
+                  <span class="conf-num">{lastAnalysis.confluenceScore}/100</span>
+                </div>
+              </div>
+
               <div class="alert {
                 lastAnalysis.verdict.status === 'ENTER_PLAYER' ? 'player-alert' :
                 lastAnalysis.verdict.status === 'ENTER_BANKER' ? 'banker-alert' :
                 lastAnalysis.verdict.status === 'ENTER_TIE' ? 'tie-alert' :
+                lastAnalysis.verdict.status === 'COOLDOWN' ? 'cooldown-alert' :
                 lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
               }">
                 <div class="verdict-headline">{lastAnalysis.verdict.headline}</div>
@@ -266,22 +333,33 @@
   .signals-panel-enterprise { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 12px; margin-top: 12px; }
   .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .panel-header h3 { margin: 0; font-size: 10px; font-weight: 800; color: #a1a1aa; letter-spacing: 0.5px; }
-  .pulse-indicator { width: 8px; height: 8px; border-radius: 50%; background: #3f3f46; }
-  .pulse-indicator.active { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+
+  .profile-switcher { display: flex; gap: 4px; background: #09090b; padding: 3px; border-radius: 6px; border: 1px solid #27272a; }
+  .prof-btn { background: transparent; color: #71717a; border: none; border-radius: 4px; padding: 3px 7px; font-size: 9px; font-weight: 800; cursor: pointer; font-family: monospace; }
+  .prof-btn.active { background: #22c55e; color: #000; }
+
   .telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
   .full-width { grid-column: 1 / -1; }
   .telemetry-card { background: #09090b; border: 1px solid #27272a; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
   .t-label { font-size: 9px; color: #71717a; text-transform: uppercase; font-weight: 700; }
-  .t-value { font-size: 12px; font-family: monospace; }
-  .t-sub { font-size: 10px; color: #71717a; font-family: monospace; }
-  .muted { color: #a1a1aa; } .highlight-momentum { color: #f59e0b; } .highlight-risk { color: #ef4444; } .highlight-tie { color: #22c55e; }
+  .t-value { font-size: 11px; font-family: monospace; }
+  .t-sub { font-size: 9px; color: #71717a; font-family: monospace; }
+  .muted { color: #a1a1aa; } .highlight-momentum { color: #f59e0b; } .highlight-tie { color: #22c55e; }
   .tie-dual-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
   .tie-col { display: flex; flex-direction: column; gap: 3px; }
   .tie-mini-label { font-size: 9px; color: #71717a; }
   .tie-progress { display: flex; align-items: center; gap: 6px; }
   .progress-bar { flex: 1; height: 4px; background: #27272a; border-radius: 2px; overflow: hidden; }
   .progress-fill { height: 100%; background: #22c55e; transition: width 0.3s; }
+
   .signal-decision { border-top: 1px solid #27272a; padding-top: 10px; }
+  .confluence-strip { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .tag-pill { background: #27272a; color: #e4e4e7; font-size: 9px; font-weight: 800; padding: 3px 7px; border-radius: 4px; font-family: monospace; white-space: nowrap; }
+  .conf-bar-wrap { flex: 1; display: flex; align-items: center; gap: 6px; }
+  .conf-bar { flex: 1; height: 5px; background: #27272a; border-radius: 3px; overflow: hidden; }
+  .conf-fill { height: 100%; background: linear-gradient(90deg, #f59e0b, #22c55e); transition: width 0.25s; }
+  .conf-num { font-size: 10px; font-family: monospace; font-weight: 800; color: #e4e4e7; }
+
   .alert { padding: 10px; border-radius: 6px; text-align: center; display: flex; flex-direction: column; gap: 3px; }
   .verdict-headline { font-size: 12px; font-weight: 800; letter-spacing: 0.5px; }
   .verdict-subtext { font-size: 10px; opacity: 0.85; font-family: monospace; }
@@ -289,6 +367,7 @@
   .player-alert { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
   .banker-alert { background: rgba(248, 113, 113, 0.15); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.4); }
   .tie-alert { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.4); }
+  .cooldown-alert { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
   .risk-alert { background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
   .neutral-alert { color: #a1a1aa; border: 1px dashed #3f3f46; }
 </style>

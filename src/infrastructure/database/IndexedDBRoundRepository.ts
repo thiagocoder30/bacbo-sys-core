@@ -43,7 +43,9 @@ export class IndexedDBRoundRepository implements IRoundRepository {
         pSum: round.getPlayerSum().getValue(),
         bSum: round.getBankerSum().getValue(),
         timestamp: round.getTimestamp(),
-        origin: round.getOrigin()
+        origin: round.getOrigin(),
+        inputMode: round.getInputMode(),
+        winner: round.getWinner()
       });
       this.scheduleFlush();
       return success(undefined);
@@ -77,15 +79,19 @@ export class IndexedDBRoundRepository implements IRoundRepository {
       }
       await tx.done;
       items.reverse();
-      const rounds = items.map(s =>
-        Round.create(
+      const rounds = items.map(s => {
+        if (s.inputMode === 'QUICK') {
+          const inferredWinner = s.winner ?? (s.pSum > s.bSum ? 'PLAYER' : (s.bSum > s.pSum ? 'BANKER' : 'TIE'));
+          return Round.createQuick(s.id, inferredWinner, s.timestamp, s.origin ?? 'LIVE');
+        }
+        return Round.create(
           s.id,
           RoundSum.create(s.pSum),
           RoundSum.create(s.bSum),
           s.timestamp,
           s.origin ?? 'LIVE'
-        )
-      );
+        );
+      });
       return success(rounds);
     } catch (e) {
       return failure(e as Error);
