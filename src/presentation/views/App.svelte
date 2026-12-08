@@ -2,8 +2,10 @@
   import { onMount } from 'svelte';
   import { BacBoOrchestrator, type AnalysisPayload } from '../../application/BacBoOrchestrator';
   import { PaperCampaignUseCase } from '../../application/paper-trading/PaperCampaignUseCase';
+  import { IndexedDBSessionRepository } from '../../infrastructure/database/IndexedDBSessionRepository';
   import { gameStore } from '../stores/gameStore';
   import type { Round, WinnerState } from '../../core/entities/Round';
+  import type { SessionConfig } from '../../core/entities/Session';
   import InputPad from '../components/InputPad.svelte';
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
@@ -11,19 +13,50 @@
 
   const orchestrator = new BacBoOrchestrator();
   const campaign = new PaperCampaignUseCase(1000);
-  let lastAnalysis: AnalysisPayload | null = null;
+  const sessionRepo = new IndexedDBSessionRepository();
 
+  let lastAnalysis: AnalysisPayload | null = null;
+  let sessionStatus = campaign.getStatus();
+  let sessionConfig = campaign.getConfig();
   let paperBalance = campaign.getBalance();
+  let sessionMetrics = campaign.getMetrics();
   let paperActiveBet = campaign.getActiveBet();
+  let sessionLedger = campaign.getLedger();
 
   $: isWarmedUp = $gameStore.isWarmedUp;
-  $: sampleSize = $gameStore.rounds.length;
+  $: liveRoundsCount = $gameStore.rounds.filter(r => r.isLive()).length;
+  $: warmupRoundsCount = $gameStore.rounds.length - liveRoundsCount;
   $: lastError = $gameStore.lastError;
+  function computeRecommendedStake(_bal: number, _cfg: SessionConfig, analysis: AnalysisPayload | null): number {
+    return campaign.calculateRecommendedStake(analysis);
+  }
+  $: recommendedStake = computeRecommendedStake(paperBalance, sessionConfig, lastAnalysis);
 
   $: if (!isWarmedUp) lastAnalysis = null;
 
+  function syncSessionState(persist: boolean = true) {
+    sessionStatus = campaign.getStatus();
+    sessionConfig = campaign.getConfig();
+    paperBalance = campaign.getBalance();
+    sessionMetrics = campaign.getMetrics();
+    paperActiveBet = campaign.getActiveBet();
+    sessionLedger = campaign.getLedger();
+    if (persist) {
+      void sessionRepo.saveActiveSession(campaign.toSnapshot());
+    }
+  }
+
   onMount(async () => {
-    const wasWarmedUp = await gameStore.loadFromStorage();
+    const [wasWarmedUp, savedSessionRes] = await Promise.all([
+      gameStore.loadFromStorage(),
+      sessionRepo.loadActiveSession()
+    ]);
+
+    if (savedSessionRes.isSuccess() && savedSessionRes.value) {
+      campaign.restoreFromSnapshot(savedSessionRes.value);
+      syncSessionState(false);
+    }
+
     if (wasWarmedUp && gameStore.getRounds().length > 0) {
       lastAnalysis = orchestrator.analyze(gameStore.getRounds());
     }
@@ -33,34 +66,48 @@
     lastAnalysis = orchestrator.analyze($gameStore.rounds);
   }
 
-  function refreshPaperState() {
-    paperBalance = campaign.getBalance();
-    paperActiveBet = campaign.getActiveBet();
-  }
-
   function handleRoundProcessed(event: CustomEvent<{ analysis: AnalysisPayload; round?: Round }>) {
     lastAnalysis = event.detail.analysis;
     if (event.detail.round) {
       campaign.reconcileRound(event.detail.round);
-      refreshPaperState();
+      syncSessionState(true);
     }
   }
 
-  function handlePlaceBet(target: WinnerState) {
-    campaign.placeBet(target, 10);
-    refreshPaperState();
+  function handlePlaceBet(target: WinnerState, amount: number, source: string) {
+    if (campaign.placeBet(target, amount, undefined, source)) {
+      syncSessionState(true);
+    }
   }
 
-  function handlePaperReset() {
-    campaign.reset(1000);
-    refreshPaperState();
+  function handleCancelBet() {
+    if (campaign.cancelActiveBet()) {
+      syncSessionState(true);
+    }
+  }
+
+  function handleCloseSession() {
+    if (confirm('Encerrar e arquivar a sessão atual?')) {
+      campaign.closeSession();
+      void sessionRepo.archiveSession(campaign.toSnapshot());
+      syncSessionState(true);
+    }
+  }
+
+  function handleStartNewSession(newConfig: SessionConfig) {
+    if (campaign.getLedger().length > 0) {
+      void sessionRepo.archiveSession(campaign.toSnapshot());
+    }
+    campaign.startNewSession(newConfig);
+    syncSessionState(true);
   }
 
   function forceReset() {
-    if (confirm('Deseja realmente zerar a memória estocástica da mesa?')) {
+    if (confirm('Deseja zerar o histórico da mesa e reiniciar a sessão?')) {
       gameStore.clear();
       lastAnalysis = null;
-      handlePaperReset();
+      campaign.startNewSession(sessionConfig);
+      syncSessionState(true);
     }
   }
 </script>
@@ -69,12 +116,12 @@
   <header>
     <div class="logo-area">
       <h1>BACBO<span>.SYS</span></h1>
-      <span class="version-pill">SIX SIGMA</span>
+      <span class="version-pill">v2.2</span>
     </div>
     <div class="status-bar">
       <div class="telemetry-pill">
         <span class="pill-label">AMOSTRA</span>
-        <span class="pill-value">{sampleSize} RDS</span>
+        <span class="pill-value">{liveRoundsCount}L / {warmupRoundsCount}W</span>
       </div>
       <div class="telemetry-pill">
         <span class="pill-label">REGIME</span>
@@ -181,10 +228,18 @@
         </div>
 
         <PaperTrading
+          status={sessionStatus}
+          config={sessionConfig}
           balance={paperBalance}
+          metrics={sessionMetrics}
           activeBet={paperActiveBet}
+          ledger={sessionLedger}
+          {recommendedStake}
+          signalStatus={lastAnalysis?.verdict.status ?? 'WAIT_NEUTRAL'}
           onPlaceBet={handlePlaceBet}
-          onReset={handlePaperReset}
+          onCancelBet={handleCancelBet}
+          onCloseSession={handleCloseSession}
+          onStartNewSession={handleStartNewSession}
         />
       </section>
       <section class="roadmap-section"><Roadmap /></section>

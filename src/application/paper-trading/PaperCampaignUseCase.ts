@@ -1,63 +1,330 @@
 import { Round, WinnerState } from '../../core/entities/Round';
+import {
+  ActiveBet,
+  BetOutcome,
+  DEFAULT_SESSION_CONFIG,
+  SessionConfig,
+  SessionMetrics,
+  SessionSnapshot,
+  SessionStatus,
+  SettledBet
+} from '../../core/entities/Session';
+import { AnalysisPayload } from '../BacBoOrchestrator';
 
-export interface ActiveBet {
-  target: WinnerState;
-  amount: number;
-  payoutOdds: number;
+function generateSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sess_${crypto.randomUUID()}`;
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function generateBetId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `bet_${crypto.randomUUID()}`;
+  }
+  return `bet_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function sanitizeConfig(input?: number | Partial<SessionConfig>): SessionConfig {
+  if (typeof input === 'number') {
+    return {
+      ...DEFAULT_SESSION_CONFIG,
+      initialBankroll: Math.max(10, input)
+    };
+  }
+  const merged = { ...DEFAULT_SESSION_CONFIG, ...(input ?? {}) };
+  return {
+    initialBankroll: Math.max(10, Number(merged.initialBankroll) || DEFAULT_SESSION_CONFIG.initialBankroll),
+    stakeMode: merged.stakeMode,
+    baseStakePct: Math.min(50, Math.max(0.25, Number(merged.baseStakePct) || DEFAULT_SESSION_CONFIG.baseStakePct)),
+    fixedAmount: Math.max(1, Number(merged.fixedAmount) || DEFAULT_SESSION_CONFIG.fixedAmount),
+    kellyFraction: Math.min(1, Math.max(0.05, Number(merged.kellyFraction) || DEFAULT_SESSION_CONFIG.kellyFraction)),
+    stopLossPct: Math.min(100, Math.max(1, Number(merged.stopLossPct) || DEFAULT_SESSION_CONFIG.stopLossPct)),
+    takeProfitPct: Math.min(1000, Math.max(1, Number(merged.takeProfitPct) || DEFAULT_SESSION_CONFIG.takeProfitPct))
+  };
 }
 
 export class PaperCampaignUseCase {
-  private balance: number;
-  private activeBet: ActiveBet | null = null;
+  private sessionId!: string;
+  private status!: SessionStatus;
+  private startedAt!: number;
+  private closedAt!: number | null;
+  private config!: SessionConfig;
+  private initialBalance!: number;
+  private balance!: number;
+  private peakBalance!: number;
+  private maxDrawdownAbs!: number;
+  private maxDrawdownPct!: number;
+  private activeBet!: ActiveBet | null;
+  private ledger!: SettledBet[];
 
-  constructor(initialBalance: number) {
-    this.balance = initialBalance;
+  constructor(initialConfig?: number | Partial<SessionConfig>) {
+    this.startNewSession(initialConfig);
+  }
+
+  public startNewSession(initialConfig?: number | Partial<SessionConfig>): void {
+    const resolved = sanitizeConfig(initialConfig ?? this.config);
+    this.sessionId = generateSessionId();
+    this.status = 'ACTIVE';
+    this.startedAt = Date.now();
+    this.closedAt = null;
+    this.config = resolved;
+    this.initialBalance = resolved.initialBankroll;
+    this.balance = resolved.initialBankroll;
+    this.peakBalance = resolved.initialBankroll;
+    this.maxDrawdownAbs = 0;
+    this.maxDrawdownPct = 0;
+    this.activeBet = null;
+    this.ledger = [];
+  }
+
+  public restoreFromSnapshot(snapshot: SessionSnapshot): void {
+    this.sessionId = snapshot.sessionId;
+    this.status = snapshot.status;
+    this.startedAt = snapshot.startedAt;
+    this.closedAt = snapshot.closedAt;
+    this.config = sanitizeConfig(snapshot.config);
+    this.initialBalance = snapshot.initialBalance;
+    this.balance = snapshot.balance;
+    this.peakBalance = snapshot.peakBalance;
+    this.maxDrawdownAbs = snapshot.maxDrawdownAbs;
+    this.maxDrawdownPct = snapshot.maxDrawdownPct;
+    this.activeBet = snapshot.activeBet ? { ...snapshot.activeBet } : null;
+    this.ledger = snapshot.ledger.map(item => ({ ...item }));
+  }
+
+  public toSnapshot(): SessionSnapshot {
+    return {
+      sessionId: this.sessionId,
+      status: this.status,
+      startedAt: this.startedAt,
+      closedAt: this.closedAt,
+      config: { ...this.config },
+      initialBalance: this.initialBalance,
+      balance: this.balance,
+      peakBalance: this.peakBalance,
+      maxDrawdownAbs: this.maxDrawdownAbs,
+      maxDrawdownPct: this.maxDrawdownPct,
+      activeBet: this.activeBet ? { ...this.activeBet } : null,
+      ledger: this.ledger.map(item => ({ ...item }))
+    };
+  }
+
+  /**
+   * Calcula a stake recomendada conforme o modo de gestão e a força do sinal atual.
+   */
+  public calculateRecommendedStake(analysis: AnalysisPayload | null): number {
+    if (this.balance <= 0) return 0;
+
+    let rawStake = 0;
+    const mode = this.config.stakeMode;
+
+    if (mode === 'FIXED_AMOUNT') {
+      rawStake = this.config.fixedAmount;
+    } else if (mode === 'FIXED_PCT') {
+      rawStake = (this.balance * this.config.baseStakePct) / 100;
+    } else {
+      // FRACTIONAL_KELLY
+      const status = analysis?.verdict.status ?? 'WAIT_NEUTRAL';
+      if (status === 'ENTER_TIE') {
+        // Micro-stake defensiva (0.5% da banca) para aposta de alta variância
+        rawStake = this.balance * 0.005;
+      } else if (status === 'ENTER_PLAYER' || status === 'ENTER_BANKER') {
+        const z = analysis?.momentum?.zScore ?? 1.85;
+        const pWin = Math.min(0.56, 0.44367 + 0.025 * Math.max(0, z - 1.5));
+        const pTie = 0.11265;
+        const pLose = 1 - pWin - pTie;
+        const fullKelly = Math.max(0, pWin - pLose - 0.1 * pTie);
+        const appliedPct = Math.min(0.05, Math.max(0.005, fullKelly * this.config.kellyFraction));
+        rawStake = this.balance * appliedPct;
+      } else {
+        // Entrada discricionária em mesa neutra: piso conservador de 1%
+        rawStake = this.balance * 0.01;
+      }
+    }
+
+    const rounded = Math.round(rawStake * 100) / 100;
+    const withFloor = Math.max(1, rounded);
+    return Math.min(this.balance, withFloor);
   }
 
   /**
    * Regra oficial Evolution Bac Bo:
-   * - PLAYER: 1:1 (payoutOdds = 1.0), devolve 90% no TIE
-   * - BANKER: 1:1 (payoutOdds = 1.0, sem comissão), devolve 90% no TIE
+   * - PLAYER / BANKER: 1:1, devolve 90% no TIE
    * - TIE: 4:1 a 88:1 liquidado conforme a soma exata empatada na rodada
    */
-  public placeBet(target: WinnerState, amount: number, payoutOdds?: number): boolean {
-    if (amount <= 0 || amount > this.balance) return false;
+  public placeBet(
+    target: WinnerState,
+    amount: number,
+    payoutOdds?: number,
+    signalSource: string = 'MANUAL'
+  ): boolean {
+    if (this.status !== 'ACTIVE') return false;
+    if (amount <= 0 || amount > this.balance + 1e-6) return false;
     if (this.activeBet !== null) return false;
 
+    const cleanAmount = Math.min(this.balance, Math.round(amount * 100) / 100);
     const resolvedOdds =
       target === 'TIE'
         ? (payoutOdds ?? 4)
         : (payoutOdds ?? 1.0);
 
-    this.balance -= amount;
-    this.activeBet = { target, amount, payoutOdds: resolvedOdds };
+    this.balance = Math.round((this.balance - cleanAmount) * 100) / 100;
+    this.activeBet = {
+      target,
+      amount: cleanAmount,
+      payoutOdds: resolvedOdds,
+      signalSource
+    };
     return true;
   }
 
-  public reconcileRound(round: Round): void {
-    if (!this.activeBet) return;
-    const { target, amount, payoutOdds } = this.activeBet;
+  public cancelActiveBet(): boolean {
+    if (!this.activeBet || this.status !== 'ACTIVE') return false;
+    this.balance = Math.round((this.balance + this.activeBet.amount) * 100) / 100;
+    this.activeBet = null;
+    return true;
+  }
+
+  public reconcileRound(round: Round): SettledBet | null {
+    if (!this.activeBet) return null;
+    const { target, amount, payoutOdds, signalSource } = this.activeBet;
     const winner = round.getWinner();
 
+    let outcome: BetOutcome;
+    let effectiveOdds = payoutOdds;
+    let returned = 0;
+
     if (target === winner) {
-      const effectiveOdds =
+      outcome = 'WON';
+      effectiveOdds =
         winner === 'TIE'
           ? Round.getTiePayoutForSum(round.getPlayerSum().getValue())
           : payoutOdds;
-      this.balance += amount * (effectiveOdds + 1);
+      returned = amount * (effectiveOdds + 1);
     } else if (winner === 'TIE' && (target === 'PLAYER' || target === 'BANKER')) {
-      // Devolução oficial de 90% (taxa de 10%) em Player/Banker no empate
-      this.balance += amount * 0.9;
+      outcome = 'PUSH_90';
+      effectiveOdds = 0;
+      returned = amount * 0.9;
+    } else {
+      outcome = 'LOST';
+      effectiveOdds = 0;
+      returned = 0;
     }
 
+    this.balance = Math.round((this.balance + returned) * 100) / 100;
+    const pnl = Math.round((returned - amount) * 100) / 100;
+
+    if (this.balance > this.peakBalance) {
+      this.peakBalance = this.balance;
+    }
+    const currentDdAbs = Math.max(0, Math.round((this.peakBalance - this.balance) * 100) / 100);
+    const currentDdPct = this.peakBalance > 0 ? (currentDdAbs / this.peakBalance) * 100 : 0;
+    if (currentDdAbs > this.maxDrawdownAbs) {
+      this.maxDrawdownAbs = currentDdAbs;
+    }
+    if (currentDdPct > this.maxDrawdownPct) {
+      this.maxDrawdownPct = currentDdPct;
+    }
+
+    const settled: SettledBet = {
+      id: generateBetId(),
+      roundId: round.getId(),
+      target,
+      outcome,
+      stake: amount,
+      payoutOdds: effectiveOdds,
+      pnl,
+      balanceAfter: this.balance,
+      signalSource,
+      timestamp: round.getTimestamp()
+    };
+
+    this.ledger.push(settled);
     this.activeBet = null;
+    this.evaluateCircuitBreakers();
+    return settled;
   }
 
+  private evaluateCircuitBreakers(): void {
+    const metrics = this.getMetrics();
+    if (this.balance <= metrics.stopLossFloor + 1e-6) {
+      this.status = 'STOP_LOSS_HIT';
+      this.closedAt = Date.now();
+    } else if (this.balance >= metrics.takeProfitTarget - 1e-6) {
+      this.status = 'TAKE_PROFIT_HIT';
+      this.closedAt = Date.now();
+    }
+  }
+
+  public closeSession(): void {
+    if (this.activeBet) {
+      this.balance = Math.round((this.balance + this.activeBet.amount) * 100) / 100;
+      this.activeBet = null;
+    }
+    if (this.status === 'ACTIVE') {
+      this.status = 'CLOSED';
+      this.closedAt = Date.now();
+    }
+  }
+
+  public getMetrics(): SessionMetrics {
+    let wins = 0;
+    let losses = 0;
+    let pushes = 0;
+    let grossProfit = 0;
+    let grossLoss = 0;
+
+    for (const bet of this.ledger) {
+      if (bet.outcome === 'WON') {
+        wins++;
+        grossProfit += bet.pnl;
+      } else if (bet.outcome === 'PUSH_90') {
+        pushes++;
+        grossLoss += Math.abs(bet.pnl);
+      } else {
+        losses++;
+        grossLoss += Math.abs(bet.pnl);
+      }
+    }
+
+    const decided = wins + losses;
+    const winRate = decided > 0 ? (wins / decided) * 100 : 0;
+    const netPnl = Math.round((this.balance - this.initialBalance) * 100) / 100;
+    const roiPct = this.initialBalance > 0 ? (netPnl / this.initialBalance) * 100 : 0;
+    const profitFactor =
+      grossLoss > 0
+        ? grossProfit / grossLoss
+        : (grossProfit > 0 ? Infinity : 0);
+
+    const stopLossFloor = Math.round(this.initialBalance * (1 - this.config.stopLossPct / 100) * 100) / 100;
+    const takeProfitTarget = Math.round(this.initialBalance * (1 + this.config.takeProfitPct / 100) * 100) / 100;
+
+    return {
+      totalBets: this.ledger.length,
+      wins,
+      losses,
+      pushes,
+      winRate,
+      netPnl,
+      roiPct,
+      grossProfit: Math.round(grossProfit * 100) / 100,
+      grossLoss: Math.round(grossLoss * 100) / 100,
+      profitFactor,
+      maxDrawdownPct: this.maxDrawdownPct,
+      stopLossFloor,
+      takeProfitTarget
+    };
+  }
+
+  public getSessionId(): string { return this.sessionId; }
+  public getStatus(): SessionStatus { return this.status; }
+  public getConfig(): Readonly<SessionConfig> { return this.config; }
   public getBalance(): number { return this.balance; }
   public getActiveBet(): Readonly<ActiveBet> | null { return this.activeBet; }
   public hasActiveBet(): boolean { return this.activeBet !== null; }
+  public getLedger(): readonly SettledBet[] { return this.ledger; }
   public reset(initialBalance: number): void {
-    this.balance = initialBalance;
-    this.activeBet = null;
+    this.startNewSession({ ...this.config, initialBankroll: initialBalance });
   }
 }

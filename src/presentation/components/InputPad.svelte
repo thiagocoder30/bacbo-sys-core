@@ -30,7 +30,7 @@
     lastSubmitTime = now;
 
     try {
-      const round = Round.create(createRoundId(now), RoundSum.create(pSum), RoundSum.create(bSum), now);
+      const round = Round.create(createRoundId(now), RoundSum.create(pSum), RoundSum.create(bSum), now, 'LIVE');
       const updatedRounds = gameStore.addRound(round);
       const analysis = orchestrator.analyze(updatedRounds);
       dispatch('roundProcessed', { analysis, round });

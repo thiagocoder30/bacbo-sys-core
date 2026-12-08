@@ -2,6 +2,7 @@ import { RoundSum, ValidSumValue } from '../value-objects/RoundSum';
 import { InvalidEntityIdError } from '../errors/DomainError';
 
 export type WinnerState = 'PLAYER' | 'BANKER' | 'TIE';
+export type RoundOrigin = 'WARMUP' | 'LIVE';
 
 export class Round {
   private readonly id: string;
@@ -9,18 +10,21 @@ export class Round {
   private readonly bankerSum: RoundSum;
   private readonly winner: WinnerState;
   private readonly timestamp: number;
+  private readonly origin: RoundOrigin;
 
   private constructor(
     id: string,
     playerSum: RoundSum,
     bankerSum: RoundSum,
-    timestamp?: number
+    timestamp?: number,
+    origin: RoundOrigin = 'LIVE'
   ) {
     if (!id || id.trim() === '') throw new InvalidEntityIdError();
     this.id = id;
     this.playerSum = playerSum;
     this.bankerSum = bankerSum;
     this.timestamp = timestamp ?? Date.now();
+    this.origin = origin;
 
     const pVal = playerSum.getValue();
     const bVal = bankerSum.getValue();
@@ -34,9 +38,10 @@ export class Round {
     id: string,
     playerSum: RoundSum,
     bankerSum: RoundSum,
-    timestamp?: number
+    timestamp?: number,
+    origin: RoundOrigin = 'LIVE'
   ): Round {
-    return new Round(id, playerSum, bankerSum, timestamp);
+    return new Round(id, playerSum, bankerSum, timestamp, origin);
   }
 
   /** Tabela oficial Evolution Bac Bo para apostas em TIE conforme a soma empatada. */
@@ -53,4 +58,6 @@ export class Round {
   public getBankerSum(): RoundSum { return this.bankerSum; }
   public getWinner(): WinnerState { return this.winner; }
   public getTimestamp(): number { return this.timestamp; }
+  public getOrigin(): RoundOrigin { return this.origin; }
+  public isLive(): boolean { return this.origin === 'LIVE'; }
 }

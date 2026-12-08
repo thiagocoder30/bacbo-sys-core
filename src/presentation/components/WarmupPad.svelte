@@ -22,7 +22,7 @@
     try {
       const now = Date.now();
       gameStore.addRound(
-        Round.create(createWarmupId(now), RoundSum.create(pSum), RoundSum.create(bSum), now)
+        Round.create(createWarmupId(now), RoundSum.create(pSum), RoundSum.create(bSum), now, 'WARMUP')
       );
       errorMsg = null;
     } catch (e: unknown) {

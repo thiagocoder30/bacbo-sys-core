@@ -1,27 +1,14 @@
-import { openDB, IDBPDatabase } from 'idb';
+import { IDBPDatabase } from 'idb';
 import { IRoundRepository } from '../../application/ports/IRepository';
 import { Round } from '../../core/entities/Round';
 import { RoundSum } from '../../core/value-objects/RoundSum';
 import { Result, success, failure } from '../../application/utils/Result';
-
-interface SerializedRound {
-  id: string;
-  pSum: number;
-  bSum: number;
-  timestamp: number;
-}
-
-interface BacboDBSchema {
-  rounds: {
-    key: string;
-    value: SerializedRound;
-    indexes: { 'by-timestamp': number };
-  };
-}
-
-const DB_NAME = 'bacbo-sys-core';
-const DB_VERSION = 1;
-const STORE_NAME = 'rounds';
+import {
+  BacboDBSchema,
+  ROUNDS_STORE,
+  SerializedRound,
+  openBacboDatabase
+} from './bacboDb';
 
 export class IndexedDBRoundRepository implements IRoundRepository {
   private static readonly FLUSH_DELAY_MS = 2000;
@@ -44,14 +31,7 @@ export class IndexedDBRoundRepository implements IRoundRepository {
 
   private async db(): Promise<IDBPDatabase<BacboDBSchema>> {
     if (!this.dbPromise) {
-      this.dbPromise = openDB<BacboDBSchema>(DB_NAME, DB_VERSION, {
-        upgrade(db) {
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-            store.createIndex('by-timestamp', 'timestamp');
-          }
-        }
-      });
+      this.dbPromise = openBacboDatabase();
     }
     return this.dbPromise;
   }
@@ -62,7 +42,8 @@ export class IndexedDBRoundRepository implements IRoundRepository {
         id: round.getId(),
         pSum: round.getPlayerSum().getValue(),
         bSum: round.getBankerSum().getValue(),
-        timestamp: round.getTimestamp()
+        timestamp: round.getTimestamp(),
+        origin: round.getOrigin()
       });
       this.scheduleFlush();
       return success(undefined);
@@ -75,7 +56,7 @@ export class IndexedDBRoundRepository implements IRoundRepository {
     try {
       this.pending = this.pending.filter(item => item.id !== id);
       const db = await this.db();
-      await db.delete(STORE_NAME, id);
+      await db.delete(ROUNDS_STORE, id);
       return success(undefined);
     } catch (e) {
       return failure(e as Error);
@@ -86,8 +67,8 @@ export class IndexedDBRoundRepository implements IRoundRepository {
     try {
       await this.flush();
       const db = await this.db();
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const index = tx.objectStore(STORE_NAME).index('by-timestamp');
+      const tx = db.transaction(ROUNDS_STORE, 'readonly');
+      const index = tx.objectStore(ROUNDS_STORE).index('by-timestamp');
       const items: SerializedRound[] = [];
       let cursor = await index.openCursor(null, 'prev');
       while (cursor && items.length < limit) {
@@ -97,7 +78,13 @@ export class IndexedDBRoundRepository implements IRoundRepository {
       await tx.done;
       items.reverse();
       const rounds = items.map(s =>
-        Round.create(s.id, RoundSum.create(s.pSum), RoundSum.create(s.bSum), s.timestamp)
+        Round.create(
+          s.id,
+          RoundSum.create(s.pSum),
+          RoundSum.create(s.bSum),
+          s.timestamp,
+          s.origin ?? 'LIVE'
+        )
       );
       return success(rounds);
     } catch (e) {
@@ -110,7 +97,7 @@ export class IndexedDBRoundRepository implements IRoundRepository {
       this.pending = [];
       if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
       const db = await this.db();
-      await db.clear(STORE_NAME);
+      await db.clear(ROUNDS_STORE);
       return success(undefined);
     } catch (e) {
       return failure(e as Error);
@@ -136,8 +123,8 @@ export class IndexedDBRoundRepository implements IRoundRepository {
     this.pending = [];
     try {
       const db = await this.db();
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(ROUNDS_STORE, 'readwrite');
+      const store = tx.objectStore(ROUNDS_STORE);
       for (const item of batch) await store.put(item);
       await tx.done;
       await this.capRows(db);
@@ -148,8 +135,8 @@ export class IndexedDBRoundRepository implements IRoundRepository {
   }
 
   private async capRows(db: IDBPDatabase<BacboDBSchema>): Promise<void> {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
+    const tx = db.transaction(ROUNDS_STORE, 'readwrite');
+    const store = tx.objectStore(ROUNDS_STORE);
     const count = await store.count();
     if (count <= this.maxRounds) { await tx.done; return; }
     const excess = count - this.maxRounds;

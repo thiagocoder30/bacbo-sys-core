@@ -1,4 +1,5 @@
 import { Round } from '../../core/entities/Round';
+import { SessionSnapshot } from '../../core/entities/Session';
 import { Result } from '../utils/Result';
 
 export interface IRoundRepository {
@@ -15,4 +16,12 @@ export interface IRoundRepository {
 export interface IConfigRepository {
   getWarmedUp(): Promise<boolean>;
   setWarmedUp(value: boolean): Promise<Result<void, Error>>;
+}
+
+export interface ISessionRepository {
+  saveActiveSession(snapshot: SessionSnapshot): Promise<Result<void, Error>>;
+  loadActiveSession(): Promise<Result<SessionSnapshot | null, Error>>;
+  archiveSession(snapshot: SessionSnapshot): Promise<Result<void, Error>>;
+  getArchivedSessions(limit?: number): Promise<Result<SessionSnapshot[], Error>>;
+  clearAll(): Promise<Result<void, Error>>;
 }

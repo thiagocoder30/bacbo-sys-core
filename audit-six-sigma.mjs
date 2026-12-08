@@ -1,7 +1,7 @@
 import fs from 'fs';
 
 console.log('======================================================');
-console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE (v2.1)');
+console.log('🛡️  AUDITORIA SIX SIGMA - BACBO.SYS CORE (v2.2)');
 console.log('======================================================\n');
 
 let issues = 0;
@@ -24,12 +24,17 @@ function inspect(file, checks) {
   });
 }
 
+inspect('./src/core/entities/Round.ts', [
+  { mustHave: true, pattern: 'RoundOrigin', severity: 'DOMAIN', msg: 'Round sem separação WARMUP/LIVE.', okMsg: 'Separação WARMUP/LIVE presente.' }
+]);
+
 inspect('./src/infrastructure/memory/RingBuffer.ts', [
   { mustHave: true, pattern: 'pop(', severity: 'PERF', msg: 'Sem pop() O(1).', okMsg: 'pop() O(1) presente.' }
 ]);
 
 inspect('./src/application/ports/IRepository.ts', [
-  { mustHave: true, pattern: 'deleteById(', severity: 'PERSISTENCE', msg: 'IRoundRepository sem deleteById.', okMsg: 'Contrato deleteById presente.' }
+  { mustHave: true, pattern: 'deleteById(', severity: 'PERSISTENCE', msg: 'IRoundRepository sem deleteById.', okMsg: 'Contrato deleteById presente.' },
+  { mustHave: true, pattern: 'ISessionRepository', severity: 'PERSISTENCE', msg: 'Sem ISessionRepository.', okMsg: 'ISessionRepository presente.' }
 ]);
 
 inspect('./src/application/BacBoOrchestrator.ts', [
@@ -39,7 +44,9 @@ inspect('./src/application/BacBoOrchestrator.ts', [
 
 inspect('./src/application/paper-trading/PaperCampaignUseCase.ts', [
   { mustHave: true, pattern: 'amount * 0.9', severity: 'DOMAIN', msg: 'Push TIE não retorna 90% oficial Bac Bo.', okMsg: 'Push TIE 90% oficial implementado.' },
-  { mustHave: true, pattern: 'Round.getTiePayoutForSum', severity: 'DOMAIN', msg: 'Payout TIE não usa soma real.', okMsg: 'Payout dinâmico TIE (4:1..88:1) implementado.' }
+  { mustHave: true, pattern: 'Round.getTiePayoutForSum', severity: 'DOMAIN', msg: 'Payout TIE não usa soma real.', okMsg: 'Payout dinâmico TIE (4:1..88:1) implementado.' },
+  { mustHave: true, pattern: 'STOP_LOSS_HIT', severity: 'RISK', msg: 'Sem circuit breaker de Stop Loss.', okMsg: 'Circuit breaker Stop Loss / Take Profit ativo.' },
+  { mustHave: true, pattern: 'FRACTIONAL_KELLY', severity: 'RISK', msg: 'Sem dimensionamento Kelly Fracionário.', okMsg: 'Gestão de stake (Kelly / % Fixa / Fixa) ativa.' }
 ]);
 
 inspect('./src/application/engines/ThermalMomentumEngine.ts', [
@@ -53,8 +60,7 @@ inspect('./src/application/engines/TrendStreakEngine.ts', [
 
 inspect('./src/presentation/stores/gameStore.ts', [
   { mustHave: false, pattern: 'localStorage.setItem', severity: 'ARCH', msg: 'gameStore acessa localStorage direto.', okMsg: 'gameStore delega ao repository.' },
-  { mustHave: true, pattern: 'deleteById', severity: 'PERSISTENCE', msg: 'undoLastRound não remove do repository.', okMsg: 'undoLastRound sincronizado com deleteById.' },
-  { mustHave: true, pattern: 'MIN_SAMPLE_SIZE', severity: 'UX', msg: 'Sem MIN_SAMPLE_SIZE.', okMsg: 'Gate de warmup presente.' }
+  { mustHave: true, pattern: 'deleteById', severity: 'PERSISTENCE', msg: 'undoLastRound não remove do repository.', okMsg: 'undoLastRound sincronizado com deleteById.' }
 ]);
 
 console.log('\n------------------------------------------------------');
