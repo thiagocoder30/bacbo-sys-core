@@ -103,8 +103,8 @@
     }
 
     const source =
-      (signalStatus === 'ENTER_PLAYER' && target === 'PLAYER') ||
-      (signalStatus === 'ENTER_BANKER' && target === 'BANKER') ||
+      (signalStatus.startsWith('ENTER_PLAYER') && target === 'PLAYER') ||
+      (signalStatus.startsWith('ENTER_BANKER') && target === 'BANKER') ||
       (signalStatus === 'ENTER_TIE' && target === 'TIE')
         ? signalStatus
         : 'MANUAL';

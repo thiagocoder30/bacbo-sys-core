@@ -22,16 +22,6 @@
       });
     </script>
 
-    <script>
-      // Debug console condicional — só carrega com ?debug=1 na URL.
-      // Em produção (/ puro) não carrega nada. Zero peso, zero superfície.
-      if (new URLSearchParams(location.search).has('debug')) {
-        var _s = document.createElement('script');
-        _s.src = 'https://cdn.jsdelivr.net/npm/eruda';
-        _s.onload = function () { if (window.eruda) window.eruda.init(); };
-        document.head.appendChild(_s);
-      }
-    </script>
   </head>
   <body>
     <div id="error-overlay"><h2>System Core Failure</h2></div>

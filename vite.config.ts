@@ -23,7 +23,7 @@ export default defineConfig({
       manifest: {
         name: 'BacBo.Sys Core',
         short_name: 'BacBo.Sys',
-        description: 'Terminal Quantitativo Sniper',
+        description: 'Registro e simulador de padrões (paper trading)',
         theme_color: '#09090b',
         background_color: '#09090b',
         display: 'standalone',

@@ -38,7 +38,7 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
     const modRes = orchestrator.analyze(chopRounds, { profile: 'MODERATE', tieCoverMode: 'OFF' });
     expect(modRes.verdict.status).toBe('ENTER_PLAYER');
     expect(modRes.strategyTag).toBe('CONTRA-CHOP');
-    const modCombo = orchestrator.analyze(chopRounds, { profile: 'MODERATE', tieCoverMode: 'AUTO' });
+    const modCombo = orchestrator.analyze(chopRounds, { profile: 'MODERATE', tieCoverMode: 'ALWAYS' });
     expect(modCombo.verdict.status).toBe('ENTER_PLAYER_TIE');
 
     const consRes = orchestrator.analyze(chopRounds, { profile: 'CONSERVATIVE' });
@@ -58,7 +58,7 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
     expect(res.strategyTag).toBe('BLOCO 2x2');
   });
 
-  it('bloqueia cauda de 6+ vitórias no Moderado e sugere Quebra de Cauda no Agressivo', () => {
+  it('bloqueia cauda de 6+ vitórias no Moderado inclusive no Agressivo', () => {
     const rounds = [
       mk(10, 4, 'r1'),
       mk(10, 4, 'r2'),
@@ -71,8 +71,7 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
     expect(modRes.verdict.status).toBe('BLOCKED_STREAK');
 
     const agrRes = orchestrator.analyze(rounds, { profile: 'AGGRESSIVE' });
-    expect(agrRes.verdict.status).toBe('ENTER_BANKER');
-    expect(agrRes.strategyTag).toBe('QUEBRA CAUDA');
+    expect(agrRes.verdict.status).toBe('BLOCKED_STREAK');
   });
 
   it('ativa Cooldown Anti-Tilt após 2 perdas consecutivas em sinais', () => {
@@ -93,16 +92,16 @@ describe('BacBoOrchestrator (Multi-Regime v2.3)', () => {
     expect(res.cooldownRemaining).toBe(2);
   });
 
-  it('mantém tieAdvisory sem vetar sinal direcional forte', () => {
+  it('só cobre Tie quando o usuário liga', () => {
     const rounds: Round[] = [];
     for (let i = 0; i < 15; i++) {
       rounds.push(i % 4 < 2 ? mk(6, 5, `base_${i}`) : mk(5, 6, `base_${i}`));
     }
     rounds.push(mk(10, 3, 'm1'), mk(10, 3, 'm2'), mk(11, 4, 'm3'), mk(10, 3, 'm4'));
 
-    const res = orchestrator.analyze(rounds);
+    const res = orchestrator.analyze(rounds, { tieCoverMode: 'ALWAYS' });
     expect(res.verdict.status).toBe('ENTER_PLAYER_TIE');
     expect(res.hasTieCover).toBe(true);
-    expect(res.tieAdvisory).not.toBeNull();
+    expect(orchestrator.analyze(rounds).hasTieCover).toBe(false);
   });
 });

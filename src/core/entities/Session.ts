@@ -37,7 +37,24 @@ export interface SettledBet {
   timestamp: number;
 }
 
+/** Estado anterior a uma rodada, usado pelo ↩. */
+export interface UndoPoint {
+  roundId: string;
+  status: SessionStatus;
+  closedAt: number | null;
+  balance: number;
+  peakBalance: number;
+  maxDrawdownAbs: number;
+  maxDrawdownPct: number;
+  consecutiveSignalLosses: number;
+  roundsSinceLastSignalLoss: number;
+  activeBet: ActiveBet | null;
+  tieCoverBet: ActiveBet | null;
+  ledgerLength: number;
+}
+
 export interface SessionSnapshot {
+  undoPoints?: UndoPoint[];
   sessionId: string;
   status: SessionStatus;
   startedAt: number;

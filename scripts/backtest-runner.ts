@@ -189,13 +189,19 @@ function simulateScenarioProfile(
         round = Round.create(id, RoundSum.create(p), RoundSum.create(b), r * 1000, origin);
       }
 
-      const settled = campaign.reconcileRound(round);
-      if (settled) {
+      const antes = campaign.getLedger().length;
+      campaign.reconcileRound(round);
+      const pernas = campaign.getLedger().slice(antes);
+      if (pernas.length > 0) {
         const tag = pendingStrategyTag;
+        // WIN% mede só a aposta principal; a cobertura Tie entra no lucro, não no acerto.
+        if (pernas[0].outcome === 'WON') agg.wins++;
+        else if (pernas[0].outcome === 'LOST') agg.losses++;
+        else agg.pushes++;
         if (!agg.byStrategy[tag]) agg.byStrategy[tag] = { bets: 0, wins: 0, pnl: 0 };
         agg.byStrategy[tag].bets++;
-        if (settled.outcome === 'WON') agg.byStrategy[tag].wins++;
-        agg.byStrategy[tag].pnl += settled.pnl;
+        if (pernas[0].outcome === 'WON') agg.byStrategy[tag].wins++;
+        agg.byStrategy[tag].pnl += pernas.reduce((t, x) => t + x.pnl, 0);
       }
 
       history.push(round);
@@ -210,7 +216,11 @@ function simulateScenarioProfile(
         });
 
         const st = analysis.verdict.status;
-        if (st === 'ENTER_PLAYER' || st === 'ENTER_BANKER' || st === 'ENTER_TIE') {
+        if (st === 'ENTER_PLAYER_TIE' || st === 'ENTER_BANKER_TIE') {
+          const combo = campaign.calculateComboStake(analysis);
+          pendingStrategyTag = analysis.strategyTag;
+          campaign.placeComboBet(st === 'ENTER_PLAYER_TIE' ? 'PLAYER' : 'BANKER', combo.primary, combo.tie, st);
+        } else if (st === 'ENTER_PLAYER' || st === 'ENTER_BANKER' || st === 'ENTER_TIE') {
           const target = st === 'ENTER_PLAYER' ? 'PLAYER' : (st === 'ENTER_BANKER' ? 'BANKER' : 'TIE');
           const stake = campaign.calculateRecommendedStake(analysis);
           if (stake >= 1) {
@@ -224,9 +234,6 @@ function simulateScenarioProfile(
     const m = campaign.getMetrics();
     agg.sessions++;
     agg.totalBets += m.totalBets;
-    agg.wins += m.wins;
-    agg.losses += m.losses;
-    agg.pushes += m.pushes;
     agg.grossProfit += m.grossProfit;
     agg.grossLoss += m.grossLoss;
     agg.netPnlTotal += m.netPnl;

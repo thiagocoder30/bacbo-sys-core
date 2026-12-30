@@ -8,7 +8,8 @@ import {
   SessionSnapshot,
   SessionStatus,
   SettledBet,
-  TableVariant
+  TableVariant,
+  UndoPoint
 } from '../../core/entities/Session';
 import { AnalysisPayload } from '../BacBoOrchestrator';
 
@@ -80,6 +81,7 @@ export class PaperCampaignUseCase {
   private activeBet!: ActiveBet | null;
   private tieCoverBet!: ActiveBet | null;
   private ledger!: SettledBet[];
+  private undoPoints: UndoPoint[] = [];
 
   constructor(initialConfig?: number | Partial<SessionConfig>) {
     this.startNewSession(initialConfig);
@@ -102,6 +104,7 @@ export class PaperCampaignUseCase {
     this.activeBet = null;
     this.tieCoverBet = null;
     this.ledger = [];
+    this.undoPoints = [];
   }
 
   public restoreFromSnapshot(snapshot: SessionSnapshot): void {
@@ -120,6 +123,7 @@ export class PaperCampaignUseCase {
     this.activeBet = snapshot.activeBet ? { ...snapshot.activeBet } : null;
     this.tieCoverBet = snapshot.tieCoverBet ? { ...snapshot.tieCoverBet } : null;
     this.ledger = snapshot.ledger.map(item => ({ ...item }));
+    this.undoPoints = (snapshot.undoPoints ?? []).map(p => ({ ...p }));
   }
 
   public toSnapshot(): SessionSnapshot {
@@ -138,11 +142,12 @@ export class PaperCampaignUseCase {
       roundsSinceLastSignalLoss: this.roundsSinceLastSignalLoss,
       activeBet: this.activeBet ? { ...this.activeBet } : null,
       tieCoverBet: this.tieCoverBet ? { ...this.tieCoverBet } : null,
-      ledger: this.ledger.map(item => ({ ...item }))
+      ledger: this.ledger.map(item => ({ ...item })),
+      undoPoints: this.undoPoints.map(p => ({ ...p }))
     };
   }
 
-  public calculateRecommendedStake(analysis: AnalysisPayload | null): number {
+  public calculateRecommendedStake(_analysis: AnalysisPayload | null): number {
     const minStake = this.config.minStake;
     if (this.balance < minStake - 1e-6) return 0;
 
@@ -154,26 +159,9 @@ export class PaperCampaignUseCase {
     } else if (mode === 'FIXED_PCT') {
       rawStake = (this.balance * this.config.baseStakePct) / 100;
     } else {
-      const status = analysis?.verdict.status ?? 'WAIT_NEUTRAL';
-      const confluence = analysis?.confluenceScore ?? 50;
-      if (status === 'ENTER_TIE') {
-        rawStake = this.balance * 0.005;
-      } else if (
-        status === 'ENTER_PLAYER' ||
-        status === 'ENTER_BANKER' ||
-        status === 'ENTER_PLAYER_TIE' ||
-        status === 'ENTER_BANKER_TIE'
-      ) {
-        const edgeBoost = Math.max(0.015, ((confluence - 55) / 45) * 0.06);
-        const pWin = Math.min(0.56, 0.44367 + edgeBoost);
-        const pTie = 0.11265;
-        const pLose = 1 - pWin - pTie;
-        const fullKelly = Math.max(0, pWin - pLose - 0.1 * pTie);
-        const appliedPct = Math.min(0.05, Math.max(0.005, fullKelly * this.config.kellyFraction));
-        rawStake = this.balance * appliedPct;
-      } else {
-        rawStake = this.balance * 0.01;
-      }
+      // Kelly: sem vantagem comprovada (EV P/B = -1,13%), a fração ótima é zero.
+      // O score dos padrões não é probabilidade: usa apenas o mínimo da mesa.
+      rawStake = minStake;
     }
 
     const rounded = Math.round(rawStake * 100) / 100;
@@ -318,7 +306,34 @@ export class PaperCampaignUseCase {
     return settled;
   }
 
+  /** Reverte o efeito da última rodada: saldo, extrato, aposta pendente e pausa. */
+  public undoRound(roundId: string): boolean {
+    const point = this.undoPoints[this.undoPoints.length - 1];
+    if (!point || point.roundId !== roundId) return false;
+    this.undoPoints.pop();
+    const { roundId: _id, ledgerLength, ...state } = point;
+    Object.assign(this, state);
+    this.ledger = this.ledger.slice(0, ledgerLength);
+    return true;
+  }
+
   public reconcileRound(round: Round): SettledBet | null {
+    this.undoPoints.push({
+      roundId: round.getId(),
+      status: this.status,
+      closedAt: this.closedAt,
+      balance: this.balance,
+      peakBalance: this.peakBalance,
+      maxDrawdownAbs: this.maxDrawdownAbs,
+      maxDrawdownPct: this.maxDrawdownPct,
+      consecutiveSignalLosses: this.consecutiveSignalLosses,
+      roundsSinceLastSignalLoss: this.roundsSinceLastSignalLoss,
+      activeBet: this.activeBet,
+      tieCoverBet: this.tieCoverBet,
+      ledgerLength: this.ledger.length
+    });
+    this.undoPoints = this.undoPoints.slice(-20);
+
     if (!this.activeBet && !this.tieCoverBet) {
       if (this.consecutiveSignalLosses > 0) {
         this.roundsSinceLastSignalLoss++;
@@ -378,6 +393,7 @@ export class PaperCampaignUseCase {
   }
 
   public closeSession(): void {
+    this.undoPoints = [];
     if (this.hasActiveBet()) {
       const refund = (this.activeBet?.amount ?? 0) + (this.tieCoverBet?.amount ?? 0);
       this.balance = Math.round((this.balance + refund) * 100) / 100;
@@ -397,17 +413,16 @@ export class PaperCampaignUseCase {
     let grossProfit = 0;
     let grossLoss = 0;
 
+    // W/L conta só a aposta principal: a cobertura Tie entra no lucro, não no acerto.
+    const comPrincipal = new Set(this.ledger.filter(b => b.target !== 'TIE').map(b => b.roundId));
     for (const bet of this.ledger) {
-      if (bet.outcome === 'WON') {
-        wins++;
-        grossProfit += bet.pnl;
-      } else if (bet.outcome === 'PUSH_90') {
-        pushes++;
-        grossLoss += Math.abs(bet.pnl);
-      } else {
-        losses++;
-        grossLoss += Math.abs(bet.pnl);
-      }
+      if (bet.outcome === 'WON') grossProfit += bet.pnl;
+      else grossLoss += Math.abs(bet.pnl);
+
+      if (bet.target === 'TIE' && comPrincipal.has(bet.roundId)) continue;
+      if (bet.outcome === 'WON') wins++;
+      else if (bet.outcome === 'PUSH_90') pushes++;
+      else losses++;
     }
 
     const decided = wins + losses;

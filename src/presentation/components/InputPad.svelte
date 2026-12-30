@@ -5,7 +5,7 @@
   import { createEventDispatcher } from 'svelte';
 
   const dispatch = createEventDispatcher<{
-    roundProcessed: { round?: Round };
+    roundProcessed: { round?: Round; undoneId?: string };
   }>();
 
   let pSum: number | null = null;
@@ -72,8 +72,9 @@
 
   function undoLastRound() {
     if (!hasRounds) return;
+    const undoneId = $gameStore.rounds[$gameStore.rounds.length - 1]?.getId();
     gameStore.undoLastRound();
-    dispatch('roundProcessed', {});
+    dispatch('roundProcessed', { undoneId });
   }
 </script>
 

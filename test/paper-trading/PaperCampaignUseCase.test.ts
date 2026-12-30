@@ -73,8 +73,8 @@ describe('PaperCampaignUseCase (Gestor de Sessão v2.2)', () => {
     ];
     const analysis = orch.analyze(biased);
     const stake = kelly.calculateRecommendedStake(analysis);
-    expect(stake).toBeGreaterThanOrEqual(5);
-    expect(stake).toBeLessThanOrEqual(50);
+    // Sem vantagem comprovada, o Kelly não aumenta a aposta acima do mínimo.
+    expect(stake).toBe(kelly.getConfig().minStake);
   });
 
   it('permite cancelar aposta pendente antes da resolução e calcula métricas do ledger', () => {

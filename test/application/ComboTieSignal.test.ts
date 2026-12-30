@@ -11,7 +11,7 @@ function mk(p: number, b: number, id: string): Round {
 describe('Sinal Combo Direcional + Tie (v2.5.0)', () => {
   const orchestrator = new BacBoOrchestrator();
 
-  it('eleva sinal direcional para ENTER_PLAYER_TIE quando há seca de empate', () => {
+  it('eleva sinal direcional para ENTER_PLAYER_TIE com a cobertura ligada', () => {
     const rounds: Round[] = [
       mk(6, 5, 'b1'), mk(6, 5, 'b2'),
       mk(5, 6, 'b3'), mk(5, 6, 'b4'),
@@ -20,7 +20,7 @@ describe('Sinal Combo Direcional + Tie (v2.5.0)', () => {
       mk(10, 4, 'p1'), mk(10, 4, 'p2'), mk(11, 5, 'p3'), mk(10, 4, 'p4')
     ];
 
-    const res = orchestrator.analyze(rounds, { profile: 'MODERATE', tieCoverMode: 'AUTO' });
+    const res = orchestrator.analyze(rounds, { profile: 'MODERATE', tieCoverMode: 'ALWAYS' });
     expect(res.verdict.status).toBe('ENTER_PLAYER_TIE');
     expect(res.hasTieCover).toBe(true);
     expect(res.strategyTag).toContain('+ TIE');

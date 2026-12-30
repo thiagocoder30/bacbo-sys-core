@@ -15,15 +15,19 @@
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
   import PaperTrading from '../components/PaperTrading.svelte';
+  import SignalStats from '../components/SignalStats.svelte';
+  import { SignalLog } from '../../application/signal-log/SignalLog';
 
   const PROFILE_STORAGE_KEY = '@BacBoCore:profile';
   const TIE_COVER_STORAGE_KEY = '@BacBoCore:tieCoverMode';
   const orchestrator = new BacBoOrchestrator();
   const campaign = new PaperCampaignUseCase(1000);
   const sessionRepo = new IndexedDBSessionRepository();
+  const signalLog = new SignalLog(typeof localStorage !== 'undefined' ? localStorage : undefined);
+  let signalStats = signalLog.getStats();
 
   let selectedProfile: RiskProfile = 'MODERATE';
-  let tieCoverMode: TieCoverMode = 'AUTO';
+  let tieCoverMode: TieCoverMode = 'OFF';
   let lastAnalysis: AnalysisPayload | null = null;
   let sessionStatus = campaign.getStatus();
   let sessionConfig = campaign.getConfig();
@@ -57,6 +61,7 @@
   function runAnalysis(rounds: readonly Round[]) {
     if (rounds.length === 0) {
       lastAnalysis = null;
+      signalLog.setPending(null);
       return;
     }
     const cd = campaign.getCooldownStats();
@@ -66,6 +71,7 @@
       consecutiveSignalLosses: cd.consecutiveSignalLosses,
       roundsSinceLastSignalLoss: cd.roundsSinceLastSignalLoss
     });
+    signalLog.setPending(lastAnalysis);
   }
 
   function setProfile(profile: RiskProfile) {
@@ -77,7 +83,7 @@
   }
 
   function cycleTieCoverMode() {
-    tieCoverMode = tieCoverMode === 'AUTO' ? 'ALWAYS' : (tieCoverMode === 'ALWAYS' ? 'OFF' : 'AUTO');
+    tieCoverMode = tieCoverMode === 'ALWAYS' ? 'OFF' : 'ALWAYS';
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(TIE_COVER_STORAGE_KEY, tieCoverMode);
     }
@@ -104,7 +110,7 @@
         selectedProfile = savedProfile;
       }
       const savedTieMode = localStorage.getItem(TIE_COVER_STORAGE_KEY);
-      if (savedTieMode === 'AUTO' || savedTieMode === 'ALWAYS' || savedTieMode === 'OFF') {
+      if (savedTieMode === 'ALWAYS' || savedTieMode === 'OFF') {
         tieCoverMode = savedTieMode;
       }
     }
@@ -128,12 +134,27 @@
     runAnalysis($gameStore.rounds);
   }
 
-  function handleRoundProcessed(event: CustomEvent<{ round?: Round }>) {
+  function handleRoundProcessed(event: CustomEvent<{ round?: Round; undoneId?: string }>) {
     if (event.detail.round) {
+      signalLog.settle(event.detail.round);
       campaign.reconcileRound(event.detail.round);
       syncSessionState(true);
+    } else {
+      if (event.detail.undoneId && campaign.undoRound(event.detail.undoneId)) {
+        syncSessionState(true);
+      }
+      signalLog.undo($gameStore.rounds[$gameStore.rounds.length - 1]);
     }
+    signalStats = signalLog.getStats();
     runAnalysis($gameStore.rounds);
+  }
+
+  function clearSignalLog() {
+    if (confirm('Apagar todo o registro de acertos?')) {
+      signalLog.clear();
+      signalStats = signalLog.getStats();
+      runAnalysis($gameStore.rounds);
+    }
   }
 
   function handlePlaceBet(target: WinnerState, amount: number, source: string) {
@@ -180,6 +201,10 @@
     if (confirm('Deseja zerar o histórico da mesa e reiniciar a sessão?')) {
       gameStore.clear();
       lastAnalysis = null;
+      signalLog.setPending(null);
+      if (campaign.getLedger().length > 0) {
+        void sessionRepo.archiveSession(campaign.toSnapshot());
+      }
       campaign.startNewSession(sessionConfig);
       syncSessionState(true);
     }
@@ -196,8 +221,8 @@
 
     <div class="header-controls">
       <button
-        class="tie-mode-btn {tieCoverMode === 'ALWAYS' ? 'on' : (tieCoverMode === 'AUTO' ? 'auto' : 'off')}"
-        title="Cobertura Tie em sinais direcionais: AUTO (Poisson) / ON (Sempre) / OFF"
+        class="tie-mode-btn {tieCoverMode === 'ALWAYS' ? 'on' : 'off'}"
+        title="Cobertura Tie em sinais direcionais: ON / OFF"
         on:click={cycleTieCoverMode}
       >
         +TIE:{tieCoverMode === 'ALWAYS' ? 'ON' : tieCoverMode}
@@ -241,17 +266,18 @@
           </span>
           <span class="sep">•</span>
           <span>
-            Tie {lastAnalysis?.tie?.globalTieDelay ?? 0}r | E{lastAnalysis?.tie?.roundsSinceLast ?? 0}r
+            Sem empate há {lastAnalysis?.tie?.globalTieDelay ?? 0}r
           </span>
         </div>
 
         {#if lastAnalysis}
           <div class="confluence-strip">
             <span class="tag-pill">{lastAnalysis.strategyTag}</span>
-            <div class="conf-bar">
-              <div class="conf-fill" style="width: {lastAnalysis.confluenceScore}%"></div>
-            </div>
-            <span class="conf-num">{lastAnalysis.confluenceScore}/100</span>
+            {#each signalStats.filter(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', '')) as m}
+              <span class="conf-num">medido: {m.hits + m.misses ? (m.rate * 100).toFixed(0) + '%' : '-'} em {m.hits + m.misses} casos</span>
+            {:else}
+              <span class="conf-num">sem casos medidos</span>
+            {/each}
           </div>
 
           <div class="alert {
@@ -261,7 +287,8 @@
             lastAnalysis.verdict.status === 'COOLDOWN' ? 'cooldown-alert' :
             lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
           }">
-            <div class="verdict-headline">{lastAnalysis.verdict.headline}</div>
+            <div class="verdict-headline">{lastAnalysis.verdict.headline.replace(/ \(força \d+\)/, '')}</div>
+            <div style="font-size: 9px; opacity: 0.7;">Acerto passado não prevê a próxima rodada.</div>
             <div class="verdict-subtext">{lastAnalysis.verdict.subtext}</div>
           </div>
         {/if}
@@ -284,6 +311,8 @@
         onCloseSession={handleCloseSession}
         onStartNewSession={handleStartNewSession}
       />
+
+      <SignalStats stats={signalStats} onClear={clearSignalLog} />
 
       <Roadmap compact={true} />
     </div>
@@ -344,7 +373,6 @@
     cursor: pointer;
     border: 1px solid #3f3f46;
   }
-  .tie-mode-btn.auto { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border-color: rgba(245, 158, 11, 0.45); }
   .tie-mode-btn.on { background: rgba(34, 197, 94, 0.2); color: #22c55e; border-color: rgba(34, 197, 94, 0.5); }
   .tie-mode-btn.off { background: #18181b; color: #71717a; }
 
@@ -428,8 +456,6 @@
     font-family: monospace;
     white-space: nowrap;
   }
-  .conf-bar { flex: 1; height: 4px; background: #27272a; border-radius: 2px; overflow: hidden; }
-  .conf-fill { height: 100%; background: linear-gradient(90deg, #f59e0b, #22c55e); transition: width 0.2s; }
   .conf-num { font-size: 10px; font-family: monospace; font-weight: 800; color: #e4e4e7; }
 
   .alert {
