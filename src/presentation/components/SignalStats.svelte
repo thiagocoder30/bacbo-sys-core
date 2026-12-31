@@ -2,12 +2,13 @@
   import type { StrategyStats } from '../../application/signal-log/SignalLog';
   export let stats: StrategyStats[];
   export let onClear: () => void;
+  export let title = 'Acerto medido (sem empates)';
   const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
 </script>
 
 <section class="stats">
   <div class="head">
-    <strong>Acerto medido (sem empates)</strong>
+    <strong>{title}</strong>
     {#if stats.length}<button on:click={onClear}>Zerar</button>{/if}
   </div>
   {#each stats as s}

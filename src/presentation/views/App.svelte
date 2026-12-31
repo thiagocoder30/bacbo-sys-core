@@ -20,6 +20,7 @@
   import { askConfirm } from '../stores/confirmStore';
   import EntryGate from '../components/EntryGate.svelte';
   import SignalStats from '../components/SignalStats.svelte';
+  import { TEST_NAMES, testSignals } from '../../application/experimental/strategies';
   import { SignalLog } from '../../application/signal-log/SignalLog';
 
   const PROFILE_STORAGE_KEY = '@BacBoCore:profile';
@@ -29,6 +30,17 @@
   const sessionRepo = new IndexedDBSessionRepository();
   const signalLog = new SignalLog(typeof localStorage !== 'undefined' ? localStorage : undefined);
   let signalStats = signalLog.getStats();
+
+  const TEST_KEY = '@BacBoCore:testStrategy';
+  const testLog = new SignalLog(typeof localStorage !== 'undefined' ? localStorage : undefined, '@BacBoCore:testLog');
+  let testStats = testLog.getStats();
+  let testStrategy = (typeof localStorage !== 'undefined' && localStorage.getItem(TEST_KEY)) || '';
+
+  function chooseTest(event: Event) {
+    testStrategy = (event.target as HTMLSelectElement).value;
+    localStorage.setItem(TEST_KEY, testStrategy);
+    runAnalysis($gameStore.rounds);
+  }
 
   let selectedProfile: RiskProfile = 'MODERATE';
   let tieCoverMode: TieCoverMode = 'OFF';
@@ -66,6 +78,7 @@
     if (rounds.length === 0) {
       lastAnalysis = null;
       signalLog.setPending(null);
+      testLog.setPendingMany([]);
       return;
     }
     const cd = campaign.getCooldownStats();
@@ -76,6 +89,22 @@
       roundsSinceLastSignalLoss: cd.roundsSinceLastSignalLoss
     });
     signalLog.setPending(lastAnalysis);
+    const tests = testSignals(rounds);
+    testLog.setPendingMany(tests.map(t => ({ ...t, profile: 'TESTE' })));
+    // A estratégia escolhida assume o cartão. A pausa de disciplina continua valendo.
+    if (testStrategy && lastAnalysis.verdict.status !== 'COOLDOWN') {
+      const pick = tests.find(t => t.strategy === testStrategy);
+      lastAnalysis = {
+        ...lastAnalysis,
+        strategyTag: testStrategy,
+        hasTieCover: false,
+        verdict: {
+          status: pick ? (pick.side === 'PLAYER' ? 'ENTER_PLAYER' : 'ENTER_BANKER') : 'WAIT_NEUTRAL',
+          headline: `EM TESTE: ${testStrategy}`,
+          subtext: 'Estratégia experimental, sem vantagem comprovada.'
+        }
+      };
+    }
     waiting = countWaiting(rounds);
   }
 
@@ -164,6 +193,7 @@
   function handleRoundProcessed(event: CustomEvent<{ round?: Round; undoneId?: string }>) {
     if (event.detail.round) {
       signalLog.settle(event.detail.round);
+      testLog.settle(event.detail.round);
       campaign.reconcileRound(event.detail.round);
       syncSessionState(true);
     } else {
@@ -171,8 +201,10 @@
         syncSessionState(true);
       }
       signalLog.undo($gameStore.rounds[$gameStore.rounds.length - 1]);
+      testLog.undo($gameStore.rounds[$gameStore.rounds.length - 1]);
     }
     signalStats = signalLog.getStats();
+    testStats = testLog.getStats();
     runAnalysis($gameStore.rounds);
   }
 
@@ -182,12 +214,14 @@
   $: side = status.startsWith('ENTER_PLAYER') ? 'PLAYER'
     : status.startsWith('ENTER_BANKER') ? 'BANKER'
     : status === 'ENTER_TIE' ? 'EMPATE' : null;
-  $: measured = signalStats.find(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', ''));
+  $: measured = (testStrategy ? testStats : signalStats).find(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', ''));
 
   async function clearSignalLog() {
     if (await askConfirm('Zerar acertos', 'O registro de acertos será apagado. As rodadas e a banca continuam.', 'Zerar')) {
       signalLog.clear();
+      testLog.clear();
       signalStats = signalLog.getStats();
+      testStats = testLog.getStats();
       runAnalysis($gameStore.rounds);
     }
   }
@@ -237,6 +271,7 @@
       gameStore.clear();
       lastAnalysis = null;
       signalLog.setPending(null);
+      testLog.setPendingMany([]);
       if (campaign.getLedger().length > 0) {
         void sessionRepo.archiveSession(campaign.toSnapshot());
       }
@@ -285,6 +320,15 @@
   {:else}
     <div class="live-cockpit">
       <section class="brain-compact">
+        <label class="test-select">
+          Quem sugere:
+          <select value={testStrategy} on:change={chooseTest}>
+            <option value="">Padrões do sistema</option>
+            {#each TEST_NAMES as name}
+              <option value={name}>TESTE: {name}</option>
+            {/each}
+          </select>
+        </label>
         {#if lastAnalysis}
           <div class="alert {
             lastAnalysis.verdict.status === 'ENTER_PLAYER' || lastAnalysis.verdict.status === 'ENTER_PLAYER_TIE' ? 'player-alert' :
@@ -304,7 +348,7 @@
                 {/if}
               </div>
             {/if}
-            {#if !side}
+            {#if !side && !testStrategy}
               <div class="verdict-wait">{waitReason(status)}</div>
               <div class="verdict-wait">
                 <strong>{waiting}{waiting === WAIT_LIMIT ? '+' : ''} rodadas sem padrão.</strong> Esperas longas são normais.
@@ -373,6 +417,7 @@
 
       <div class:hidden={tab !== 'hits'}>
         <SignalStats stats={signalStats} onClear={clearSignalLog} />
+        <SignalStats stats={testStats} onClear={clearSignalLog} title="Estratégias em teste" />
       </div>
 
       <div class:hidden={tab !== 'rounds'}>
@@ -548,6 +593,8 @@
   }
   .input-dock-inner { max-width: 540px; margin: 0 auto; }
   .alert { text-align: center; }
+  .test-select { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .test-select select { flex: 1; padding: 8px; background: #09090b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 6px; font-size: 13px; }
   .verdict-wait { font-size: 13px; margin: 4px 0; }
   .verdict-label, .verdict-note { font-size: 12px; opacity: 0.75; }
   .verdict-side { font-size: 28px; font-weight: 800; }

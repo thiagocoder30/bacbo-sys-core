@@ -27,17 +27,17 @@ export interface KeyValueStore {
 }
 
 const KEY = '@BacBoCore:signalLog';
-const MAX_ENTRIES = 5000;
+const MAX_ENTRIES = 12000;
 const MIN_SAMPLE = 100;
 
 /** Registra o sinal ANTES do resultado e mede o acerto de cada padrão. */
 export class SignalLog {
   private entries: SignalEntry[] = [];
-  private pending: Pick<SignalEntry, 'strategy' | 'profile' | 'side'> | null = null;
+  private pending: Pick<SignalEntry, 'strategy' | 'profile' | 'side'>[] = [];
 
-  constructor(private readonly store?: KeyValueStore) {
+  constructor(private readonly store?: KeyValueStore, private readonly key: string = KEY) {
     try {
-      const saved = JSON.parse(store?.getItem(KEY) ?? '[]');
+      const saved = JSON.parse(store?.getItem(this.key) ?? '[]');
       if (Array.isArray(saved)) this.entries = saved;
     } catch {
       this.entries = [];
@@ -49,27 +49,34 @@ export class SignalLog {
     const status = analysis?.verdict.status ?? '';
     const side = status.startsWith('ENTER_PLAYER') ? 'PLAYER' : status.startsWith('ENTER_BANKER') ? 'BANKER' : null;
     this.pending = analysis && side
-      ? { side, profile: analysis.profile, strategy: analysis.strategyTag.replace(' + TIE', '') }
-      : null;
+      ? [{ side, profile: analysis.profile, strategy: analysis.strategyTag.replace(' + TIE', '') }]
+      : [];
+  }
+
+  /** Vários palpites para a mesma rodada (estratégias em teste). */
+  public setPendingMany(signals: Pick<SignalEntry, 'strategy' | 'profile' | 'side'>[]): void {
+    this.pending = signals.map(s => ({ ...s }));
   }
 
   public settle(round: Round): void {
-    if (!this.pending) return;
+    if (!this.pending.length) return;
     const winner = round.getWinner();
-    this.entries.push({
-      ...this.pending,
-      roundId: round.getId(),
-      ts: round.getTimestamp(),
-      result: winner === 'TIE' ? 'TIE' : winner === this.pending.side ? 'HIT' : 'MISS'
-    });
+    for (const signal of this.pending) {
+      this.entries.push({
+        ...signal,
+        roundId: round.getId(),
+        ts: round.getTimestamp(),
+        result: winner === 'TIE' ? 'TIE' : winner === signal.side ? 'HIT' : 'MISS'
+      });
+    }
     this.entries = this.entries.slice(-MAX_ENTRIES);
-    this.pending = null;
+    this.pending = [];
     this.save();
   }
 
   /** Desfazer: remove o registro de rodadas posteriores à última que restou. */
   public undo(lastRemaining: Round | undefined): void {
-    this.pending = null;
+    this.pending = [];
     if (!lastRemaining) return;
     this.entries = this.entries.filter(e => e.ts <= lastRemaining.getTimestamp());
     this.save();
@@ -77,7 +84,7 @@ export class SignalLog {
 
   public clear(): void {
     this.entries = [];
-    this.pending = null;
+    this.pending = [];
     this.save();
   }
 
@@ -108,7 +115,7 @@ export class SignalLog {
 
   private save(): void {
     try {
-      this.store?.setItem(KEY, JSON.stringify(this.entries));
+      this.store?.setItem(this.key, JSON.stringify(this.entries));
     } catch {
       // Sem espaço ou armazenamento bloqueado: mantém só em memória.
     }
