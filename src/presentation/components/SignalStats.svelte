@@ -22,9 +22,9 @@
 </section>
 
 <style>
-  .stats { border: 1px solid #27272a; border-radius: 6px; padding: 6px 8px; margin: 6px 0; font-size: 10px; }
+  .stats { border: 1px solid #27272a; border-radius: 6px; padding: 6px 8px; margin: 6px 0; font-size: 12px; }
   .head { display: flex; justify-content: space-between; align-items: center; }
-  .head button { background: transparent; color: #a1a1aa; border: 1px solid #3f3f46; border-radius: 4px; font-size: 9px; }
+  .head button { background: transparent; color: #a1a1aa; border: 1px solid #3f3f46; border-radius: 4px; font-size: 12px; }
   .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding-top: 4px; }
   em { color: #a1a1aa; }
 </style>

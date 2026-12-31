@@ -136,7 +136,7 @@
   .input-pad-enterprise { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
   .warmup-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed #3f3f46; }
   .warmup-header h2 { margin: 0; font-size: 12px; color: #e4e4e7; letter-spacing: 0.5px; }
-  .warmup-badge { padding: 4px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; }
+  .warmup-badge { padding: 4px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; }
   .pending { background: rgba(245, 158, 11, 0.2); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.5); }
   .ready { background: rgba(34, 197, 94, 0.2); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.5); }
 
@@ -149,14 +149,14 @@
 
   .batch-row { display: flex; gap: 6px; margin-bottom: 8px; }
   .batch-row input { flex: 1; background: #09090b; color: #fff; border: 1px solid #3f3f46; border-radius: 6px; padding: 8px 10px; font-size: 12px; font-family: monospace; }
-  .import-btn { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 6px; padding: 0 12px; font-weight: 800; font-size: 11px; cursor: pointer; }
+  .import-btn { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 6px; padding: 0 12px; font-weight: 800; font-size: 12px; cursor: pointer; }
 
-  .toggle-exact-btn { width: 100%; background: transparent; color: #a1a1aa; border: 1px dashed #3f3f46; border-radius: 6px; padding: 6px; font-size: 10px; font-weight: 700; cursor: pointer; margin-bottom: 10px; }
+  .toggle-exact-btn { width: 100%; background: transparent; color: #a1a1aa; border: 1px dashed #3f3f46; border-radius: 6px; padding: 6px; font-size: 12px; font-weight: 700; cursor: pointer; margin-bottom: 10px; }
 
   .score-selection { display: flex; flex-direction: row; gap: 10px; margin-bottom: 8px; }
   .side { flex: 1; background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 8px; }
   .side-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #27272a; }
-  h3 { margin: 0; font-size: 11px; font-weight: 700; }
+  h3 { margin: 0; font-size: 12px; font-weight: 700; }
   .player-side h3 { color: #38bdf8; } .banker-side h3 { color: #f87171; }
   .selection-badge { background: #27272a; color: #a1a1aa; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; font-family: monospace; }
   .active-p { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.5); }
@@ -170,9 +170,9 @@
   .submit-btn-enterprise { padding: 12px; border: none; border-radius: 6px; font-weight: 800; font-size: 12px; cursor: pointer; }
   .add-exact-btn { width: 100%; background: #3f3f46; color: #fff; margin-bottom: 8px; }
   .add-exact-btn:disabled { background: #27272a; color: #52525b; }
-  .undo-btn { flex: 1; background: #3f3f46; color: #e4e4e7; border: none; border-radius: 6px; font-weight: bold; font-size: 11px; cursor: pointer; }
+  .undo-btn { flex: 1; background: #3f3f46; color: #e4e4e7; border: none; border-radius: 6px; font-weight: bold; font-size: 12px; cursor: pointer; }
   .undo-btn:disabled { background: #27272a; color: #52525b; opacity: 0.5; }
   .start-btn { flex: 2; background: #22c55e; color: #000; }
   .start-btn:disabled { background: #27272a; color: #52525b; cursor: not-allowed; }
-  .error-msg { color: #f87171; font-size: 11px; margin: 8px 0 0 0; text-align: center; }
+  .error-msg { color: #f87171; font-size: 12px; margin: 8px 0 0 0; text-align: center; }
 </style>

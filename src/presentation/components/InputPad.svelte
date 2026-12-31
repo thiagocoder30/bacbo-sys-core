@@ -162,7 +162,7 @@
 <style>
   .cockpit-input-bar {
     display: grid;
-    grid-template-columns: 1fr 0.72fr 1fr 40px;
+    grid-template-columns: 1fr 0.72fr 1fr 48px;
     gap: 6px;
     background: #18181b;
     border: 1px solid #27272a;
@@ -170,7 +170,7 @@
     padding: 6px;
   }
   .q-btn {
-    padding: 9px 4px;
+    padding: 14px 4px;
     border-radius: 6px;
     font-weight: 800;
     cursor: pointer;
@@ -184,7 +184,7 @@
   }
   .q-btn:active { transform: scale(0.97); }
   .q-main { font-size: 13px; letter-spacing: 0.3px; }
-  .q-sub { font-size: 9px; font-weight: 600; opacity: 0.75; font-family: monospace; }
+  .q-sub { font-size: 12px; font-weight: 600; opacity: 0.75; font-family: monospace; }
   .q-btn.player { background: rgba(56, 189, 248, 0.18); color: #38bdf8; border-color: rgba(56, 189, 248, 0.5); }
   .q-btn.tie { background: rgba(34, 197, 94, 0.18); color: #22c55e; border-color: rgba(34, 197, 94, 0.5); }
   .q-btn.banker { background: rgba(248, 113, 113, 0.18); color: #f87171; border-color: rgba(248, 113, 113, 0.5); }
@@ -200,7 +200,7 @@
     padding: 6px;
     min-height: 44px;
   }
-  .tm-label { font-size: 10px; font-weight: 800; color: #22c55e; font-family: monospace; padding-left: 2px; }
+  .tm-label { font-size: 12px; font-weight: 800; color: #22c55e; font-family: monospace; padding-left: 2px; }
   .tm-btn {
     height: 38px;
     background: rgba(34, 197, 94, 0.18);
@@ -227,7 +227,7 @@
     cursor: pointer;
   }
 
-  .q-tools { display: flex; flex-direction: column; gap: 4px; }
+  .q-tools { display: flex; flex-direction: column; gap: 12px; border-left: 1px solid #3f3f46; padding-left: 6px; }
   .tool-btn {
     flex: 1;
     background: #27272a;
@@ -241,7 +241,7 @@
     touch-action: manipulation;
   }
   .tool-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-  .error-msg { color: #f87171; font-size: 10px; margin: 2px 0 0 0; text-align: center; }
+  .error-msg { color: #f87171; font-size: 12px; margin: 2px 0 0 0; text-align: center; }
 
   .modal-backdrop {
     position: fixed;
@@ -273,9 +273,9 @@
   .score-selection { display: flex; gap: 8px; margin-bottom: 10px; }
   .side { flex: 1; background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 8px; }
   .side-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid #27272a; }
-  h4 { margin: 0; font-size: 11px; font-weight: 700; }
+  h4 { margin: 0; font-size: 12px; font-weight: 700; }
   .player-side h4 { color: #38bdf8; } .banker-side h4 { color: #f87171; }
-  .selection-badge { background: #27272a; color: #a1a1aa; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: bold; font-family: monospace; }
+  .selection-badge { background: #27272a; color: #a1a1aa; padding: 1px 7px; border-radius: 10px; font-size: 12px; font-weight: bold; font-family: monospace; }
   .active-p { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
   .active-b { background: rgba(248, 113, 113, 0.2); color: #f87171; }
   .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }

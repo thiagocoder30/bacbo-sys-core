@@ -15,6 +15,7 @@
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
   import PaperTrading from '../components/PaperTrading.svelte';
+  import EntryGate from '../components/EntryGate.svelte';
   import SignalStats from '../components/SignalStats.svelte';
   import { SignalLog } from '../../application/signal-log/SignalLog';
 
@@ -149,6 +150,14 @@
     runAnalysis($gameStore.rounds);
   }
 
+  let tab: 'sim' | 'hits' | 'rounds' = 'sim';
+
+  $: status = lastAnalysis?.verdict.status ?? 'WAIT_NEUTRAL';
+  $: side = status.startsWith('ENTER_PLAYER') ? 'PLAYER'
+    : status.startsWith('ENTER_BANKER') ? 'BANKER'
+    : status === 'ENTER_TIE' ? 'EMPATE' : null;
+  $: measured = signalStats.find(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', ''));
+
   function clearSignalLog() {
     if (confirm('Apagar todo o registro de acertos?')) {
       signalLog.clear();
@@ -211,11 +220,13 @@
   }
 </script>
 
+<EntryGate />
+
 <main class="app-container">
   <header>
     <div class="logo-area">
       <h1>BACBO<span>.SYS</span></h1>
-      <span class="version-pill">v2.5</span>
+      <span class="version-pill">SIMULAÇÃO</span>
       <span class="sample-badge">{liveRoundsCount}L/{warmupRoundsCount}W</span>
     </div>
 
@@ -245,9 +256,33 @@
     <Roadmap compact={false} />
   {:else}
     <div class="live-cockpit">
-      <InputPad on:roundProcessed={handleRoundProcessed} />
-
       <section class="brain-compact">
+        {#if lastAnalysis}
+          <div class="alert {
+            lastAnalysis.verdict.status === 'ENTER_PLAYER' || lastAnalysis.verdict.status === 'ENTER_PLAYER_TIE' ? 'player-alert' :
+            lastAnalysis.verdict.status === 'ENTER_BANKER' || lastAnalysis.verdict.status === 'ENTER_BANKER_TIE' ? 'banker-alert' :
+            lastAnalysis.verdict.status === 'ENTER_TIE' ? 'tie-alert' :
+            lastAnalysis.verdict.status === 'COOLDOWN' ? 'cooldown-alert' :
+            lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
+          }">
+            <div class="verdict-label">{side ? 'Padrão observado' : 'Aguarde'}</div>
+            <div class="verdict-side">{side ? side + (status.endsWith('_TIE') ? ' + TIE' : '') : 'SEM PADRÃO'}</div>
+            {#if side}
+              <div class="verdict-measured">
+                {#if measured && measured.hits + measured.misses}
+                  Acerto medido: {(measured.rate * 100).toFixed(0)}% em {measured.hits + measured.misses} casos
+                {:else}
+                  Ainda sem casos medidos
+                {/if}
+              </div>
+            {/if}
+            <div class="verdict-note">Acerto passado não prevê a próxima rodada.</div>
+          </div>
+
+          <details class="tech">
+            <summary>Detalhes</summary>
+            <div class="verdict-headline">{lastAnalysis.verdict.headline.replace(/ \(força \d+\)/, '')}</div>
+            <div class="verdict-subtext">{lastAnalysis.verdict.subtext}</div>
         <div class="telemetry-ticker">
           <span>
             {#if lastAnalysis?.momentum && lastAnalysis.momentum.dominant !== 'NEUTRAL'}
@@ -270,30 +305,17 @@
           </span>
         </div>
 
-        {#if lastAnalysis}
-          <div class="confluence-strip">
-            <span class="tag-pill">{lastAnalysis.strategyTag}</span>
-            {#each signalStats.filter(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', '')) as m}
-              <span class="conf-num">medido: {m.hits + m.misses ? (m.rate * 100).toFixed(0) + '%' : '-'} em {m.hits + m.misses} casos</span>
-            {:else}
-              <span class="conf-num">sem casos medidos</span>
-            {/each}
-          </div>
-
-          <div class="alert {
-            lastAnalysis.verdict.status === 'ENTER_PLAYER' || lastAnalysis.verdict.status === 'ENTER_PLAYER_TIE' ? 'player-alert' :
-            lastAnalysis.verdict.status === 'ENTER_BANKER' || lastAnalysis.verdict.status === 'ENTER_BANKER_TIE' ? 'banker-alert' :
-            lastAnalysis.verdict.status === 'ENTER_TIE' ? 'tie-alert' :
-            lastAnalysis.verdict.status === 'COOLDOWN' ? 'cooldown-alert' :
-            lastAnalysis.verdict.status.startsWith('BLOCKED') ? 'risk-alert' : 'neutral-alert'
-          }">
-            <div class="verdict-headline">{lastAnalysis.verdict.headline.replace(/ \(força \d+\)/, '')}</div>
-            <div style="font-size: 9px; opacity: 0.7;">Acerto passado não prevê a próxima rodada.</div>
-            <div class="verdict-subtext">{lastAnalysis.verdict.subtext}</div>
-          </div>
+          </details>
         {/if}
       </section>
 
+      <nav class="tabs">
+        <button class:active={tab === 'sim'} on:click={() => (tab = 'sim')}>Banca</button>
+        <button class:active={tab === 'hits'} on:click={() => (tab = 'hits')}>Acertos</button>
+        <button class:active={tab === 'rounds'} on:click={() => (tab = 'rounds')}>Rodadas</button>
+      </nav>
+
+      <div class:hidden={tab !== 'sim'}>
       <PaperTrading
         status={sessionStatus}
         config={sessionConfig}
@@ -312,9 +334,21 @@
         onStartNewSession={handleStartNewSession}
       />
 
-      <SignalStats stats={signalStats} onClear={clearSignalLog} />
+      </div>
 
-      <Roadmap compact={true} />
+      <div class:hidden={tab !== 'hits'}>
+        <SignalStats stats={signalStats} onClear={clearSignalLog} />
+      </div>
+
+      <div class:hidden={tab !== 'rounds'}>
+        <Roadmap compact={false} />
+      </div>
+    </div>
+
+    <div class="input-dock">
+      <div class="input-dock-inner">
+        <InputPad on:roundProcessed={handleRoundProcessed} />
+      </div>
     </div>
   {/if}
 </main>
@@ -348,13 +382,13 @@
     background: rgba(34, 197, 94, 0.15);
     color: #22c55e;
     border: 1px solid rgba(34, 197, 94, 0.4);
-    font-size: 8.5px;
+    font-size: 12px;
     font-weight: 800;
     padding: 1px 4px;
     border-radius: 4px;
   }
   .sample-badge {
-    font-size: 9.5px;
+    font-size: 12px;
     font-family: monospace;
     color: #a1a1aa;
     background: #18181b;
@@ -367,7 +401,7 @@
   .tie-mode-btn {
     border-radius: 5px;
     padding: 3px 5px;
-    font-size: 8.5px;
+    font-size: 12px;
     font-weight: 800;
     font-family: monospace;
     cursor: pointer;
@@ -390,7 +424,7 @@
     border: none;
     border-radius: 3px;
     padding: 3px 5px;
-    font-size: 8.5px;
+    font-size: 12px;
     font-weight: 800;
     cursor: pointer;
     font-family: monospace;
@@ -402,7 +436,7 @@
     border: 1px solid #3f3f46;
     padding: 3px 6px;
     border-radius: 5px;
-    font-size: 11px;
+    font-size: 12px;
     cursor: pointer;
   }
 
@@ -412,7 +446,7 @@
     border: 1px solid rgba(239, 68, 68, 0.4);
     padding: 5px 8px;
     border-radius: 5px;
-    font-size: 10px;
+    font-size: 12px;
     margin-bottom: 6px;
     text-align: center;
     font-family: monospace;
@@ -432,31 +466,18 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 9.5px;
+    font-size: 12px;
     font-family: monospace;
     color: #a1a1aa;
     background: #09090b;
     border: 1px solid #27272a;
     border-radius: 4px;
     padding: 3px 6px;
-    white-space: nowrap;
-    overflow: hidden;
+    flex-wrap: wrap;
   }
   .telemetry-ticker strong { color: #f59e0b; }
   .sep { color: #3f3f46; }
 
-  .confluence-strip { display: flex; align-items: center; gap: 6px; }
-  .tag-pill {
-    background: #27272a;
-    color: #e4e4e7;
-    font-size: 9px;
-    font-weight: 800;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-family: monospace;
-    white-space: nowrap;
-  }
-  .conf-num { font-size: 10px; font-family: monospace; font-weight: 800; color: #e4e4e7; }
 
   .alert {
     padding: 6px 8px;
@@ -466,12 +487,34 @@
     flex-direction: column;
     gap: 1px;
   }
-  .verdict-headline { font-size: 11.5px; font-weight: 800; letter-spacing: 0.3px; }
-  .verdict-subtext { font-size: 9.5px; opacity: 0.85; font-family: monospace; }
+  .verdict-headline { font-size: 12px; font-weight: 800; letter-spacing: 0.3px; }
+  .verdict-subtext { font-size: 12px; opacity: 0.85; font-family: monospace; }
   .player-alert { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); }
   .banker-alert { background: rgba(248, 113, 113, 0.15); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.45); }
   .tie-alert { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.45); }
   .cooldown-alert { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); }
   .risk-alert { background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.45); }
   .neutral-alert { color: #a1a1aa; border: 1px dashed #3f3f46; }
+  .hidden { display: none; }
+  .live-cockpit { padding-bottom: 130px; }
+  .input-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    background: #09090b;
+    border-top: 1px solid #27272a;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .input-dock-inner { max-width: 540px; margin: 0 auto; }
+  .alert { text-align: center; }
+  .verdict-label, .verdict-note { font-size: 12px; opacity: 0.75; }
+  .verdict-side { font-size: 28px; font-weight: 800; }
+  .verdict-measured { font-size: 14px; font-weight: 700; }
+  .tech summary { font-size: 12px; color: #a1a1aa; cursor: pointer; padding: 6px 0; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { flex: 1; padding: 10px; background: #18181b; color: #a1a1aa; border: 1px solid #27272a; border-radius: 6px; font-size: 13px; font-weight: 700; }
+  .tabs button.active { background: #27272a; color: #fff; border-color: #22c55e; }
+  header { flex-wrap: wrap; gap: 6px; }
 </style>

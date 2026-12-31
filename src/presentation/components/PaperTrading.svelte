@@ -194,7 +194,7 @@
           <span>PLAYER + TIE</span>
           <small>R$ {comboStake.primary.toFixed(2)} + R$ {comboStake.tie.toFixed(2)}</small>
         {:else}
-          <span>APOSTAR PLAYER</span>
+          <span>SIMULAR PLAYER</span>
           <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
         {/if}
       </button>
@@ -217,7 +217,7 @@
           <span>BANKER + TIE</span>
           <small>R$ {comboStake.primary.toFixed(2)} + R$ {comboStake.tie.toFixed(2)}</small>
         {:else}
-          <span>APOSTAR BANKER</span>
+          <span>SIMULAR BANKER</span>
           <small>1:1 • R$ {effectiveStake.toFixed(2)}</small>
         {/if}
       </button>
@@ -354,8 +354,8 @@
     border-radius: 5px;
     padding: 3px 6px;
   }
-  .m-lbl { font-size: 8px; color: #71717a; font-weight: 700; letter-spacing: 0.3px; }
-  .m-val { font-size: 11px; font-family: monospace; color: #e4e4e7; }
+  .m-lbl { font-size: 12px; color: #71717a; font-weight: 700; letter-spacing: 0.3px; }
+  .m-val { font-size: 12px; font-family: monospace; color: #e4e4e7; }
   .m-val.pos { color: #22c55e; }
   .m-val.neg { color: #f87171; }
 
@@ -389,7 +389,7 @@
     cursor: pointer;
     font-family: monospace;
   }
-  .stake-pill strong { font-size: 11px; }
+  .stake-pill strong { font-size: 12px; }
 
   .bankroll-actions { display: flex; gap: 4px; }
   .icon-btn {
@@ -425,8 +425,8 @@
     gap: 1px;
     touch-action: manipulation;
   }
-  .bet-btn span { font-size: 10px; letter-spacing: 0.3px; }
-  .bet-btn small { font-size: 9px; font-family: monospace; opacity: 0.85; }
+  .bet-btn span { font-size: 12px; letter-spacing: 0.3px; }
+  .bet-btn small { font-size: 12px; font-family: monospace; opacity: 0.85; }
   .bet-btn.player { color: #38bdf8; border-color: rgba(56, 189, 248, 0.35); }
   .bet-btn.tie { color: #22c55e; border-color: rgba(34, 197, 94, 0.35); }
   .bet-btn.banker { color: #f87171; border-color: rgba(248, 113, 113, 0.35); }
@@ -457,7 +457,7 @@
     color: #fbbf24;
     padding: 7px 10px;
     border-radius: 6px;
-    font-size: 10.5px;
+    font-size: 12px;
     font-family: monospace;
   }
   .cancel-bet-btn {
@@ -466,7 +466,7 @@
     border: none;
     border-radius: 4px;
     padding: 4px 8px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 800;
     cursor: pointer;
   }
@@ -480,7 +480,7 @@
     color: #fca5a5;
     padding: 7px 10px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 800;
   }
   .restart-btn {
@@ -489,7 +489,7 @@
     border: none;
     border-radius: 4px;
     padding: 4px 8px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 800;
     cursor: pointer;
   }
@@ -537,8 +537,8 @@
     display: flex;
     flex-direction: column;
   }
-  .summary-grid span { font-size: 9px; color: #71717a; }
-  .summary-grid strong { font-size: 11px; font-family: monospace; color: #e4e4e7; }
+  .summary-grid span { font-size: 12px; color: #71717a; }
+  .summary-grid strong { font-size: 12px; font-family: monospace; color: #e4e4e7; }
 
   .cfg-grid {
     display: grid;
@@ -546,7 +546,7 @@
     gap: 8px;
     margin-bottom: 10px;
   }
-  .cfg-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: #a1a1aa; }
+  .cfg-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #a1a1aa; }
   .cfg-grid input, .cfg-grid select {
     background: #09090b;
     color: #fff;
@@ -568,13 +568,13 @@
     border: none;
     border-radius: 6px;
     font-weight: 800;
-    font-size: 11px;
+    font-size: 12px;
     cursor: pointer;
     margin-bottom: 10px;
   }
 
-  .ledger-box h4 { margin: 0 0 6px 0; font-size: 10px; color: #a1a1aa; }
-  .empty-ledger { font-size: 11px; color: #71717a; margin: 0; }
+  .ledger-box h4 { margin: 0 0 6px 0; font-size: 12px; color: #a1a1aa; }
+  .empty-ledger { font-size: 12px; color: #71717a; margin: 0; }
   .ledger-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
   .ledger-row {
     display: flex;
@@ -583,13 +583,14 @@
     border: 1px solid #27272a;
     border-radius: 4px;
     padding: 5px 8px;
-    font-size: 11px;
+    font-size: 12px;
     font-family: monospace;
   }
   .l-target.player { color: #38bdf8; font-weight: 700; }
   .l-target.banker { color: #f87171; font-weight: 700; }
   .l-target.tie { color: #22c55e; font-weight: 700; }
-  .l-src { color: #71717a; font-size: 10px; }
+  .l-src { color: #71717a; font-size: 12px; }
   .l-pnl.pos { color: #22c55e; font-weight: 700; }
   .l-pnl.neg { color: #f87171; font-weight: 700; }
+  .bankroll-top { flex-wrap: wrap; }
 </style>

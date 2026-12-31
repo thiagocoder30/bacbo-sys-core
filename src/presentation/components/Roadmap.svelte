@@ -84,21 +84,21 @@
   .roadmap-container { background: #18181b; border: 1px solid #27272a; padding: 10px; border-radius: 8px; color: white; }
   .roadmap-container.compact-mode { padding: 6px 8px; }
   .roadmap-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-  h3 { margin: 0; font-size: 10px; color: #a1a1aa; text-transform: uppercase; letter-spacing: 0.4px; }
-  .legend { font-size: 9px; color: #71717a; font-family: monospace; }
-  .expand-btn { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; padding: 2px 7px; font-size: 9px; font-weight: 800; cursor: pointer; }
+  h3 { margin: 0; font-size: 12px; color: #a1a1aa; text-transform: uppercase; letter-spacing: 0.4px; }
+  .legend { font-size: 12px; color: #71717a; font-family: monospace; }
+  .expand-btn { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 4px; padding: 2px 7px; font-size: 12px; font-weight: 800; cursor: pointer; }
 
   .bead-plate { display: flex; flex-wrap: wrap; gap: 5px; min-height: 36px; align-content: flex-start; }
   .bead-plate.compact-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; min-height: 24px; }
   .bead { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 12px; color: white; box-shadow: inset 0px 0px 4px rgba(0,0,0,0.5); }
-  .bead.small-bead { width: 24px; height: 24px; font-size: 11px; margin: 0 auto; }
+  .bead.small-bead { width: 24px; height: 24px; font-size: 12px; margin: 0 auto; }
   .warmup-bead { opacity: 0.68; border: 1px dashed rgba(255, 255, 255, 0.7); }
-  .empty-state { color: #71717a; font-style: italic; font-size: 11px; margin: 2px 0; grid-column: 1 / -1; }
+  .empty-state { color: #71717a; font-style: italic; font-size: 12px; margin: 2px 0; grid-column: 1 / -1; }
 
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 50; }
   .modal-card { width: 100%; max-width: 460px; max-height: 82vh; overflow-y: auto; background: #18181b; border: 1px solid #3f3f46; border-radius: 10px; padding: 12px; }
   .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-  .modal-header h3 { font-size: 11px; color: #e4e4e7; }
+  .modal-header h3 { font-size: 12px; color: #e4e4e7; }
   .close-btn { background: #27272a; color: #a1a1aa; border: none; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-weight: bold; }
   .full-scroll { max-height: 65vh; overflow-y: auto; }
 </style>
