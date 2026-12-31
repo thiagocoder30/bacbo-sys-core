@@ -150,7 +150,7 @@
     runAnalysis($gameStore.rounds);
   }
 
-  let tab: 'sim' | 'hits' | 'rounds' = 'sim';
+  let tab: 'sim' | 'hits' | 'rounds' = 'rounds';
 
   $: status = lastAnalysis?.verdict.status ?? 'WAIT_NEUTRAL';
   $: side = status.startsWith('ENTER_PLAYER') ? 'PLAYER'
@@ -341,7 +341,7 @@
       </div>
 
       <div class:hidden={tab !== 'rounds'}>
-        <Roadmap compact={false} />
+        <Roadmap compact={true} />
       </div>
     </div>
 

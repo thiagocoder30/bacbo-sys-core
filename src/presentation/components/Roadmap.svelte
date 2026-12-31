@@ -6,7 +6,8 @@
   let showAllModal = false;
 
   $: rounds = $gameStore.rounds;
-  $: visibleRounds = compact ? rounds.slice(-18) : rounds;
+  // Modo compacto: igual ao placar do cassino (6 linhas, coluna a coluna, 12 colunas).
+  $: visibleRounds = compact ? rounds.slice(Math.max(0, Math.ceil(rounds.length / 6) - 12) * 6) : rounds;
 
   function getColor(winner: string) {
     if (winner === 'PLAYER') return '#4fa3d1';
@@ -32,7 +33,7 @@
 <div class="roadmap-container {compact ? 'compact-mode' : ''}">
   <div class="roadmap-header">
     <h3>{compact ? `ÚLTIMAS ${visibleRounds.length} DE ${rounds.length} RODADAS` : 'Bead Plate (Últimas Rodadas)'}</h3>
-    {#if compact && rounds.length > 18}
+    {#if compact && rounds.length > visibleRounds.length}
       <button class="expand-btn" on:click={() => showAllModal = true}>VER TODAS ({rounds.length})</button>
     {:else}
       <span class="legend">P/B/T = 1-Toque • Nº = Soma</span>
@@ -101,4 +102,16 @@
   .modal-header h3 { font-size: 12px; color: #e4e4e7; }
   .close-btn { background: #27272a; color: #a1a1aa; border: none; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-weight: bold; }
   .full-scroll { max-height: 65vh; overflow-y: auto; }
+  .bead-plate.compact-grid {
+    display: grid;
+    grid-template-rows: repeat(6, 24px);
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 24px;
+    gap: 3px;
+    justify-content: center;
+    max-height: none;
+    overflow: hidden;
+  }
+  .compact-grid .bead.small-bead { width: 24px; height: 24px; margin: 0; }
 </style>
