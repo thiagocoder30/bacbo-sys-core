@@ -15,6 +15,7 @@
   import Roadmap from '../components/Roadmap.svelte';
   import WarmupPad from '../components/WarmupPad.svelte';
   import PaperTrading from '../components/PaperTrading.svelte';
+  import BackupPanel from '../components/BackupPanel.svelte';
   import EntryGate from '../components/EntryGate.svelte';
   import SignalStats from '../components/SignalStats.svelte';
   import { SignalLog } from '../../application/signal-log/SignalLog';
@@ -73,6 +74,29 @@
       roundsSinceLastSignalLoss: cd.roundsSinceLastSignalLoss
     });
     signalLog.setPending(lastAnalysis);
+    waiting = countWaiting(rounds);
+  }
+
+  const WAIT_LIMIT = 200;
+  let waiting = 0;
+
+  /** Quantas rodadas seguidas o perfil atual está sem padrão de entrada. */
+  function countWaiting(rounds: readonly Round[]): number {
+    let n = 0;
+    while (n < WAIT_LIMIT && rounds.length - n >= 6) {
+      const past = orchestrator.analyze(rounds.slice(0, rounds.length - n), { profile: selectedProfile });
+      if (past.verdict.status.startsWith('ENTER')) break;
+      n++;
+    }
+    return n;
+  }
+
+  function waitReason(st: string): string {
+    if (st === 'COOLDOWN') return 'Pausa após duas perdas seguidas na simulação.';
+    if (st === 'BLOCKED_STREAK') return 'Um lado repetiu demais: o app não sugere nada.';
+    if (st === 'BLOCKED_CHOP') return 'Lados alternando: este perfil não entra.';
+    if (st === 'BLOCKED_FLOW') return 'Um lado lidera, mas sem confirmação.';
+    return 'Sem sequência ou alternância clara.';
   }
 
   function setProfile(profile: RiskProfile) {
@@ -150,7 +174,7 @@
     runAnalysis($gameStore.rounds);
   }
 
-  let tab: 'sim' | 'hits' | 'rounds' = 'rounds';
+  let tab: 'sim' | 'hits' | 'rounds' | 'data' = 'rounds';
 
   $: status = lastAnalysis?.verdict.status ?? 'WAIT_NEUTRAL';
   $: side = status.startsWith('ENTER_PLAYER') ? 'PLAYER'
@@ -254,6 +278,7 @@
   {#if !isWarmedUp}
     <WarmupPad />
     <Roadmap compact={false} />
+    <BackupPanel getSession={() => campaign.toSnapshot()} />
   {:else}
     <div class="live-cockpit">
       <section class="brain-compact">
@@ -274,6 +299,12 @@
                 {:else}
                   Ainda sem casos medidos
                 {/if}
+              </div>
+            {/if}
+            {#if !side}
+              <div class="verdict-wait">{waitReason(status)}</div>
+              <div class="verdict-wait">
+                <strong>{waiting}{waiting === WAIT_LIMIT ? '+' : ''} rodadas sem padrão.</strong> Esperas longas são normais.
               </div>
             {/if}
             <div class="verdict-note">Acerto passado não prevê a próxima rodada.</div>
@@ -313,6 +344,7 @@
         <button class:active={tab === 'sim'} on:click={() => (tab = 'sim')}>Banca</button>
         <button class:active={tab === 'hits'} on:click={() => (tab = 'hits')}>Acertos</button>
         <button class:active={tab === 'rounds'} on:click={() => (tab = 'rounds')}>Rodadas</button>
+        <button class:active={tab === 'data'} on:click={() => (tab = 'data')}>Dados</button>
       </nav>
 
       <div class:hidden={tab !== 'sim'}>
@@ -342,6 +374,10 @@
 
       <div class:hidden={tab !== 'rounds'}>
         <Roadmap compact={true} />
+      </div>
+
+      <div class:hidden={tab !== 'data'}>
+        <BackupPanel getSession={() => campaign.toSnapshot()} />
       </div>
     </div>
 
@@ -509,6 +545,7 @@
   }
   .input-dock-inner { max-width: 540px; margin: 0 auto; }
   .alert { text-align: center; }
+  .verdict-wait { font-size: 13px; margin: 4px 0; }
   .verdict-label, .verdict-note { font-size: 12px; opacity: 0.75; }
   .verdict-side { font-size: 28px; font-weight: 800; }
   .verdict-measured { font-size: 14px; font-weight: 700; }

@@ -100,6 +100,10 @@
     <button class="import-btn" on:click={importSequence}>IMPORTAR</button>
   </div>
 
+  <p style="font-size: 13px; color: #a1a1aa; margin: 6px 0;">
+    Do placar do cassino, leia cada coluna de cima para baixo, da esquerda para a direita. A rodada mais antiga vem primeiro.
+  </p>
+
   <button class="toggle-exact-btn" on:click={() => showExactGrid = !showExactGrid}>
     {showExactGrid ? '▲ Ocultar Somas Exatas (2–12)' : '🔢 Inserir Somas Exatas (Opcional)'}
   </button>
