@@ -16,6 +16,8 @@
   import WarmupPad from '../components/WarmupPad.svelte';
   import PaperTrading from '../components/PaperTrading.svelte';
   import BackupPanel from '../components/BackupPanel.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import { askConfirm } from '../stores/confirmStore';
   import EntryGate from '../components/EntryGate.svelte';
   import SignalStats from '../components/SignalStats.svelte';
   import { SignalLog } from '../../application/signal-log/SignalLog';
@@ -182,8 +184,8 @@
     : status === 'ENTER_TIE' ? 'EMPATE' : null;
   $: measured = signalStats.find(x => x.strategy === lastAnalysis?.strategyTag.replace(' + TIE', ''));
 
-  function clearSignalLog() {
-    if (confirm('Apagar todo o registro de acertos?')) {
+  async function clearSignalLog() {
+    if (await askConfirm('Zerar acertos', 'O registro de acertos será apagado. As rodadas e a banca continuam.', 'Zerar')) {
       signalLog.clear();
       signalStats = signalLog.getStats();
       runAnalysis($gameStore.rounds);
@@ -213,8 +215,8 @@
     }
   }
 
-  function handleCloseSession() {
-    if (confirm('Encerrar e arquivar a sessão atual?')) {
+  async function handleCloseSession() {
+    if (await askConfirm('Encerrar sessão', 'A sessão simulada atual será encerrada e arquivada.', 'Encerrar')) {
       campaign.closeSession();
       void sessionRepo.archiveSession(campaign.toSnapshot());
       syncSessionState(true);
@@ -230,8 +232,8 @@
     runAnalysis($gameStore.rounds);
   }
 
-  function forceReset() {
-    if (confirm('Deseja zerar o histórico da mesa e reiniciar a sessão?')) {
+  async function forceReset() {
+    if (await askConfirm('Resetar mesa', 'As rodadas da mesa serão apagadas e a sessão simulada reiniciada.', 'Resetar')) {
       gameStore.clear();
       lastAnalysis = null;
       signalLog.setPending(null);
@@ -245,6 +247,7 @@
 </script>
 
 <EntryGate />
+<ConfirmDialog />
 
 <main class="app-container">
   <header>

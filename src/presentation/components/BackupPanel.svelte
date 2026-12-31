@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SessionSnapshot } from '../../core/entities/Session';
+  import { askConfirm } from '../stores/confirmStore';
   import { gameStore } from '../stores/gameStore';
   import { createBackup, restoreBackup } from '../../infrastructure/database/backupStorage';
 
@@ -26,7 +27,12 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    if (!confirm('Restaurar substitui TODOS os dados deste aparelho. Continuar?')) return;
+    const ok = await askConfirm(
+      'Restaurar backup',
+      'Todos os dados deste aparelho serão substituídos pelos do arquivo.',
+      'Restaurar'
+    );
+    if (!ok) return;
     try {
       await restoreBackup(await file.text());
       location.reload();
